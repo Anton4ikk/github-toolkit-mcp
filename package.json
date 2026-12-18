@@ -1,0 +1,36 @@
+{
+  "name": "github-toolkit-mcp",
+  "version": "2.0.0",
+  "description": "Local MCP server for GitHub repositories, commits, pull requests, issues, discussions, Actions, and search",
+  "type": "module",
+  "main": "src/index.js",
+  "bin": {
+    "github-toolkit-mcp": "src/index.js"
+  },
+  "scripts": {
+    "start": "node src/index.js",
+    "test": "node --test test/*.test.js"
+  },
+  "engines": {
+    "node": ">=18.17"
+  },
+  "license": "MIT",
+  "author": "Anton Bazhenov",
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "github",
+    "commits",
+    "pull-requests",
+    "issues",
+    "actions"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Anton4ikk/github-toolkit-mcp.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Anton4ikk/github-toolkit-mcp/issues"
+  },
+  "homepage": "https://github.com/Anton4ikk/github-toolkit-mcp#readme"
+}

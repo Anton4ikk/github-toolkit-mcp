@@ -1,0 +1,251 @@
+import {
+  InputError,
+  READ,
+  OWNER_PROP,
+  REPO_PROP,
+  PAGE_PROPS,
+  checkNonEmpty,
+  checkInt,
+  encodeSegments,
+  resolveRepo,
+} from "../client.js";
+
+export const actionTools = [
+  {
+    name: "get_commit_combined_status",
+    description: "Get the combined commit status for a ref (branch, tag, or SHA).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        owner: OWNER_PROP,
+        repo: REPO_PROP,
+        ref: { type: "string", description: "Branch name, tag, or commit SHA" },
+        ...PAGE_PROPS,
+      },
+      required: ["repo", "ref"],
+      additionalProperties: false,
+    },
+    annotations: READ,
+    async run(client, args) {
+      const { root } = await resolveRepo(client, args, { write: false });
+      const ref = checkNonEmpty(args.ref, "ref");
+      return client.request("GET", root + "/commits/" + encodeSegments(ref) + "/status", {
+        query: { per_page: args.per_page || 30, page: args.page },
+      });
+    },
+  },
+  {
+    name: "list_check_runs_for_ref",
+    description: "List check runs for a git ref.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        owner: OWNER_PROP,
+        repo: REPO_PROP,
+        ref: { type: "string", description: "Branch name, tag, or commit SHA" },
+        check_name: { type: "string" },
+        status: { type: "string", enum: ["queued", "in_progress", "completed"] },
+        filter: { type: "string", enum: ["latest", "all"] },
+        ...PAGE_PROPS,
+      },
+      required: ["repo", "ref"],
+      additionalProperties: false,
+    },
+    annotations: READ,
+    async run(client, args) {
+      const { root } = await resolveRepo(client, args, { write: false });
+      const ref = checkNonEmpty(args.ref, "ref");
+      return client.request("GET", root + "/commits/" + encodeSegments(ref) + "/check-runs", {
+        query: {
+          check_name: args.check_name,
+          status: args.status,
+          filter: args.filter,
+          per_page: args.per_page || 30,
+          page: args.page,
+        },
+      });
+    },
+  },
+  {
+    name: "list_workflows",
+    description: "List GitHub Actions workflows in a repository.",
+    inputSchema: {
+      type: "object",
+      properties: { owner: OWNER_PROP, repo: REPO_PROP, ...PAGE_PROPS },
+      required: ["repo"],
+      additionalProperties: false,
+    },
+    annotations: READ,
+    async run(client, args) {
+      const { root } = await resolveRepo(client, args, { write: false });
+      return client.request("GET", root + "/actions/workflows", {
+        query: { per_page: args.per_page || 30, page: args.page },
+      });
+    },
+  },
+  {
+    name: "get_workflow",
+    description: "Get a workflow by ID or filename.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        owner: OWNER_PROP,
+        repo: REPO_PROP,
+        workflow_id: { type: ["integer", "string"], description: "Workflow ID or file name (for example ci.yml)" },
+      },
+      required: ["repo", "workflow_id"],
+      additionalProperties: false,
+    },
+    annotations: READ,
+    async run(client, args) {
+      const { root } = await resolveRepo(client, args, { write: false });
+      const id = String(args.workflow_id ?? "").trim();
+      if (!id) throw new InputError("workflow_id is required");
+      return client.request("GET", root + "/actions/workflows/" + encodeURIComponent(id));
+    },
+  },
+  {
+    name: "list_workflow_runs",
+    description: "List workflow runs for a repository or for a specific workflow.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        owner: OWNER_PROP,
+        repo: REPO_PROP,
+        workflow_id: { type: ["integer", "string"], description: "Optional workflow ID or filename" },
+        branch: { type: "string" },
+        event: { type: "string" },
+        status: { type: "string" },
+        actor: { type: "string" },
+        ...PAGE_PROPS,
+      },
+      required: ["repo"],
+      additionalProperties: false,
+    },
+    annotations: READ,
+    async run(client, args) {
+      const { root } = await resolveRepo(client, args, { write: false });
+      const path = args.workflow_id
+        ? root + "/actions/workflows/" + encodeURIComponent(String(args.workflow_id)) + "/runs"
+        : root + "/actions/runs";
+      return client.request("GET", path, {
+        query: {
+          branch: args.branch,
+          event: args.event,
+          status: args.status,
+          actor: args.actor,
+          per_page: args.per_page || 30,
+          page: args.page,
+        },
+      });
+    },
+  },
+  {
+    name: "get_workflow_run",
+    description: "Get details of a workflow run.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        owner: OWNER_PROP,
+        repo: REPO_PROP,
+        run_id: { type: "integer", minimum: 1 },
+      },
+      required: ["repo", "run_id"],
+      additionalProperties: false,
+    },
+    annotations: READ,
+    async run(client, args) {
+      const { root } = await resolveRepo(client, args, { write: false });
+      const id = checkInt(args.run_id, "run_id");
+      return client.request("GET", root + "/actions/runs/" + id);
+    },
+  },
+  {
+    name: "list_workflow_run_jobs",
+    description: "List jobs for a workflow run.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        owner: OWNER_PROP,
+        repo: REPO_PROP,
+        run_id: { type: "integer", minimum: 1 },
+        filter: { type: "string", enum: ["latest", "all"] },
+        ...PAGE_PROPS,
+      },
+      required: ["repo", "run_id"],
+      additionalProperties: false,
+    },
+    annotations: READ,
+    async run(client, args) {
+      const { root } = await resolveRepo(client, args, { write: false });
+      const id = checkInt(args.run_id, "run_id");
+      return client.request("GET", root + "/actions/runs/" + id + "/jobs", {
+        query: { filter: args.filter, per_page: args.per_page || 30, page: args.page },
+      });
+    },
+  },
+  {
+    name: "get_job",
+    description: "Get details of a workflow job.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        owner: OWNER_PROP,
+        repo: REPO_PROP,
+        job_id: { type: "integer", minimum: 1 },
+      },
+      required: ["repo", "job_id"],
+      additionalProperties: false,
+    },
+    annotations: READ,
+    async run(client, args) {
+      const { root } = await resolveRepo(client, args, { write: false });
+      const id = checkInt(args.job_id, "job_id");
+      return client.request("GET", root + "/actions/jobs/" + id);
+    },
+  },
+  {
+    name: "get_job_logs",
+    description: "Get plain-text logs for a workflow job, or for failed jobs in a workflow run.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        owner: OWNER_PROP,
+        repo: REPO_PROP,
+        job_id: { type: "integer", minimum: 1, description: "Job ID (preferred)" },
+        run_id: { type: "integer", minimum: 1, description: "Workflow run ID to fetch failed job logs from" },
+        tail_bytes: { type: "integer", minimum: 1, description: "Optional limit to keep only the last N bytes" },
+      },
+      required: ["repo"],
+      additionalProperties: false,
+    },
+    annotations: READ,
+    async run(client, args) {
+      const { root } = await resolveRepo(client, args, { write: false });
+      const clip = (txt) => {
+        if (!args.tail_bytes) return txt;
+        const n = checkInt(args.tail_bytes, "tail_bytes");
+        const buf = Buffer.from(txt, "utf8");
+        return buf.length <= n ? txt : buf.subarray(buf.length - n).toString("utf8");
+      };
+      if (args.job_id !== undefined) {
+        const jid = checkInt(args.job_id, "job_id");
+        const logs = await client.request("GET", root + "/actions/jobs/" + jid + "/logs", { accept: "*/*", raw: true });
+        return clip(logs);
+      }
+      if (args.run_id !== undefined) {
+        const rid = checkInt(args.run_id, "run_id");
+        const res = await client.request("GET", root + "/actions/runs/" + rid + "/jobs", { query: { filter: "latest", per_page: 100 } });
+        const failed = (res.jobs || []).filter((j) => j.conclusion === "failure" || j.conclusion === "timed_out").slice(0, 3);
+        if (failed.length === 0) return res.jobs || [];
+        const parts = [];
+        for (const job of failed) {
+          const logs = await client.request("GET", root + "/actions/jobs/" + job.id + "/logs", { accept: "*/*", raw: true });
+          parts.push("=== Job " + job.id + " (" + job.name + ") ===\n" + clip(logs));
+        }
+        return parts.join("\n\n");
+      }
+      throw new InputError("Provide either job_id or run_id");
+    },
+  },
+];

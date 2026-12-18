@@ -1,0 +1,415 @@
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import path from "node:path";
+import { createMockGitHub } from "./mock-github.js";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const serverPath = path.join(here, "..", "src", "index.js");
+
+const mock = createMockGitHub();
+let apiUrl;
+let child;
+let nextId = 1;
+const pending = new Map();
+let buffer = "";
+const stdoutLines = [];
+let stderr = "";
+
+function startServer(env) {
+  const proc = spawn(process.execPath, [serverPath], { env: { PATH: process.env.PATH, ...env }, stdio: ["pipe", "pipe", "pipe"] });
+  proc.stderr.on("data", (d) => (stderr += d.toString()));
+  return proc;
+}
+
+function request(method, params) {
+  const id = nextId++;
+  return new Promise((resolve, reject) => {
+    pending.set(id, { resolve, reject });
+    child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
+    setTimeout(() => reject(new Error("timeout waiting for " + method)), 10000).unref();
+  });
+}
+
+async function call(name, args = {}) {
+  const res = await request("tools/call", { name, arguments: args });
+  assert.ok(res.result, "expected result, got " + JSON.stringify(res));
+  const text = res.result.content[0].text;
+  let value = text;
+  try {
+    value = JSON.parse(text);
+  } catch {}
+  return { isError: res.result.isError === true, value, text };
+}
+
+before(async () => {
+  apiUrl = await mock.listen();
+  mock.addRepo("Anton4ikk", "antonbazhenov", {
+    files: { "README.md": "# site\n", "getsert/app.js": "old app\n", "getsert/index.html": "<html></html>\n", "getsert/styles.css": "body{}\n", "other.txt": "keep me\n" },
+  });
+  mock.addRepo("Anton4ikk", "empty-repo", {});
+  mock.addRepo("someone-else", "theirs", { files: { "a.txt": "a\n" } });
+
+  child = startServer({ GITHUB_TOKEN: "test-token", GITHUB_API_URL: apiUrl });
+  child.stdout.on("data", (d) => {
+    buffer += d.toString();
+    let i;
+    while ((i = buffer.indexOf("\n")) >= 0) {
+      const line = buffer.slice(0, i);
+      buffer = buffer.slice(i + 1);
+      if (!line.trim()) continue;
+      stdoutLines.push(line);
+      const msg = JSON.parse(line);
+      const p = pending.get(msg.id);
+      if (p) {
+        pending.delete(msg.id);
+        p.resolve(msg);
+      }
+    }
+  });
+});
+
+after(async () => {
+  child.stdin.end();
+  await mock.close();
+});
+
+test("initialize handshake returns server info and tools capability", async () => {
+  const res = await request("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "0" } });
+  assert.equal(res.result.protocolVersion, "2025-06-18");
+  assert.equal(res.result.serverInfo.name, "github-toolkit-mcp");
+  assert.ok(res.result.capabilities.tools);
+  child.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\n");
+});
+
+test("unknown protocol version gets the latest supported version", async () => {
+  const res = await request("initialize", { protocolVersion: "1999-01-01", capabilities: {}, clientInfo: { name: "test", version: "0" } });
+  assert.equal(res.result.protocolVersion, "2025-11-25");
+});
+
+test("ping", async () => {
+  const res = await request("ping");
+  assert.deepEqual(res.result, {});
+});
+
+test("tools/list exposes the full toolkit without repository deletion or force push", async () => {
+  const res = await request("tools/list");
+  const names = res.result.tools.map((t) => t.name);
+  assert.equal(names.length, 78);
+  for (const expected of [
+    "get_me",
+    "create_branch",
+    "create_or_update_file",
+    "create_repository",
+    "get_file_contents",
+    "get_repository",
+    "list_branches",
+    "list_my_repositories",
+    "push_files",
+    "create_pull_request",
+    "update_pull_request",
+    "list_pull_requests",
+    "get_pull_request",
+    "merge_pull_request",
+    "create_issue",
+    "update_issue",
+    "add_issue_comment",
+    "search_repositories",
+    "search_pull_requests",
+  ]) {
+    assert.ok(names.includes(expected), "missing tool " + expected);
+  }
+  for (const t of res.result.tools) {
+    assert.equal(t.inputSchema.type, "object");
+    assert.doesNotMatch(t.name, /delete_repository|force_push/);
+  }
+});
+
+test("unknown method and unknown tool return JSON-RPC errors", async () => {
+  const a = await request("resources/list");
+  assert.equal(a.error.code, -32601);
+  const b = await request("tools/call", { name: "delete_repository", arguments: {} });
+  assert.equal(b.error.code, -32602);
+});
+
+test("get_me", async () => {
+  const r = await call("get_me");
+  assert.equal(r.value.login, "Anton4ikk");
+});
+
+test("get_file_contents returns content and sha", async () => {
+  const r = await call("get_file_contents", { repo: "antonbazhenov", path: "getsert/app.js", ref: "main" });
+  assert.equal(r.value.content, "old app\n");
+  assert.match(r.value.sha, /^[0-9a-f]{40}$/);
+  const d = await call("get_file_contents", { repo: "antonbazhenov", path: "getsert" });
+  assert.equal(d.value.type, "dir");
+  assert.equal(d.value.entries.length, 3);
+});
+
+test("create_branch from default branch, and refuses duplicates", async () => {
+  const r = await call("create_branch", { repo: "antonbazhenov", branch: "fix/getsert-trainer" });
+  assert.equal(r.isError, false, r.text);
+  assert.equal(r.value.from_branch, "main");
+  const dup = await call("create_branch", { repo: "antonbazhenov", branch: "fix/getsert-trainer" });
+  assert.equal(dup.isError, true);
+  const branches = await call("list_branches", { repo: "antonbazhenov" });
+  assert.deepEqual(branches.value.map((b) => b.name).sort(), ["fix/getsert-trainer", "main"]);
+});
+
+test("push_files commits several files in one commit and keeps the others", async () => {
+  const before = mock.repo("Anton4ikk", "antonbazhenov").refs.get("fix/getsert-trainer");
+  const r = await call("push_files", {
+    repo: "antonbazhenov",
+    branch: "fix/getsert-trainer",
+    message: "GetSert: remove QA Tools and Resume links, confirm answers with a button, English only",
+    files: [
+      { path: "getsert/app.js", content: "new app\n" },
+      { path: "getsert/index.html", content: "<html>new</html>\n" },
+      { path: "getsert/styles.css", content: "body{color:red}\n" },
+      { path: "docs/new.md", content: "added\n" },
+    ],
+  });
+  assert.equal(r.isError, false, r.text);
+  assert.equal(r.value.parent_sha, before);
+  const files = mock.filesOn("Anton4ikk", "antonbazhenov", "fix/getsert-trainer");
+  assert.equal(files["getsert/app.js"], "new app\n");
+  assert.equal(files["docs/new.md"], "added\n");
+  assert.equal(files["other.txt"], "keep me\n");
+  assert.equal(files["README.md"], "# site\n");
+  const commit = mock.repo("Anton4ikk", "antonbazhenov").commits.get(r.value.commit_sha);
+  assert.deepEqual(commit.parents, [before]);
+  assert.deepEqual(mock.filesOn("Anton4ikk", "antonbazhenov", "main")["getsert/app.js"], "old app\n");
+  const patches = mock.state.requests.filter((q) => q.method === "PATCH");
+  assert.ok(patches.length > 0);
+  for (const q of patches) assert.equal(q.body.force, false);
+});
+
+test("push_files refuses a missing branch and duplicate paths", async () => {
+  const a = await call("push_files", { repo: "antonbazhenov", branch: "nope", message: "x", files: [{ path: "a", content: "b" }] });
+  assert.equal(a.isError, true);
+  assert.match(a.text, /does not exist/);
+  const b = await call("push_files", { repo: "antonbazhenov", branch: "main", message: "x", files: [{ path: "a", content: "b" }, { path: "a", content: "c" }] });
+  assert.equal(b.isError, true);
+});
+
+test("create_or_update_file creates a new file", async () => {
+  const r = await call("create_or_update_file", { repo: "antonbazhenov", branch: "fix/getsert-trainer", path: "notes/todo.txt", content: "one\n", message: "Add notes" });
+  assert.equal(r.isError, false, r.text);
+  assert.equal(mock.filesOn("Anton4ikk", "antonbazhenov", "fix/getsert-trainer")["notes/todo.txt"], "one\n");
+});
+
+test("create_or_update_file requires the sha to replace a file, then updates it", async () => {
+  const noSha = await call("create_or_update_file", { repo: "antonbazhenov", branch: "fix/getsert-trainer", path: "notes/todo.txt", content: "two\n", message: "Update notes" });
+  assert.equal(noSha.isError, true);
+  assert.match(noSha.text, /already exists/);
+  const cur = await call("get_file_contents", { repo: "antonbazhenov", path: "notes/todo.txt", ref: "fix/getsert-trainer" });
+  const ok = await call("create_or_update_file", { repo: "antonbazhenov", branch: "fix/getsert-trainer", path: "notes/todo.txt", content: "two\n", message: "Update notes", sha: cur.value.sha });
+  assert.equal(ok.isError, false, ok.text);
+  assert.equal(mock.filesOn("Anton4ikk", "antonbazhenov", "fix/getsert-trainer")["notes/todo.txt"], "two\n");
+});
+
+test("binary content via base64 round trip", async () => {
+  const bytes = Buffer.from([0, 1, 2, 255, 254, 0, 10]);
+  const w = await call("create_or_update_file", { repo: "antonbazhenov", branch: "main", path: "img.bin", content: bytes.toString("base64"), encoding: "base64", message: "Add binary" });
+  assert.equal(w.isError, false, w.text);
+  const r = await call("get_file_contents", { repo: "antonbazhenov", path: "img.bin", ref: "main" });
+  assert.equal(r.value.encoding, "base64");
+  assert.deepEqual(Buffer.from(r.value.content, "base64"), bytes);
+});
+
+test("create_repository public with description and README", async () => {
+  const r = await call("create_repository", { name: "github-toolkit-mcp", visibility: "public", description: "MCP server for GitHub commits", auto_init: true });
+  assert.equal(r.isError, false, r.text);
+  assert.equal(r.value.full_name, "Anton4ikk/github-toolkit-mcp");
+  assert.equal(r.value.private, false);
+  assert.equal(mock.filesOn("Anton4ikk", "github-toolkit-mcp", "main")["README.md"], "# github-toolkit-mcp\n");
+});
+
+test("create_repository defaults to private", async () => {
+  const r = await call("create_repository", { name: "quiet-repo" });
+  assert.equal(r.isError, false, r.text);
+  assert.equal(r.value.private, true);
+  const bad = await call("create_repository", { name: "x", visibility: "internal" });
+  assert.equal(bad.isError, true);
+});
+
+test("push_files can make the first commit in an empty repository", async () => {
+  const r = await call("push_files", { repo: "empty-repo", branch: "main", message: "First commit", files: [{ path: "README.md", content: "# empty\n" }, { path: "LICENSE", content: "MIT\n" }] });
+  assert.equal(r.isError, false, r.text);
+  assert.equal(r.value.parent_sha, null);
+  assert.deepEqual(mock.filesOn("Anton4ikk", "empty-repo", "main"), { "README.md": "# empty\n", LICENSE: "MIT\n" });
+});
+
+test("writes to repositories of other owners are refused", async () => {
+  const before = mock.state.requests.length;
+  const a = await call("push_files", { owner: "someone-else", repo: "theirs", branch: "main", message: "x", files: [{ path: "a.txt", content: "b" }] });
+  assert.equal(a.isError, true);
+  assert.match(a.text, /only writes to repositories owned by Anton4ikk/);
+  const b = await call("create_or_update_file", { owner: "someone-else", repo: "theirs", branch: "main", path: "b.txt", content: "b", message: "x" });
+  assert.equal(b.isError, true);
+  const c = await call("create_branch", { owner: "someone-else", repo: "theirs", branch: "x" });
+  assert.equal(c.isError, true);
+  const writes = mock.state.requests.slice(before).filter((q) => q.method !== "GET");
+  assert.equal(writes.length, 0);
+  assert.equal(mock.filesOn("someone-else", "theirs", "main")["a.txt"], "a\n");
+});
+
+test("path traversal and invalid branch names are rejected", async () => {
+  const a = await call("create_or_update_file", { repo: "antonbazhenov", branch: "main", path: "../x", content: "b", message: "x" });
+  assert.equal(a.isError, true);
+  const b = await call("create_branch", { repo: "antonbazhenov", branch: "bad branch" });
+  assert.equal(b.isError, true);
+  const c = await call("push_files", { repo: "antonbazhenov", branch: "main", message: "x", files: [{ path: ".git/config", content: "b" }] });
+  assert.equal(c.isError, true);
+});
+
+test("GitHub errors are reported as tool errors", async () => {
+  const r = await call("get_repository", { repo: "does-not-exist" });
+  assert.equal(r.isError, true);
+  assert.match(r.text, /404/);
+});
+
+test("missing token gives a clear error and the token never appears in output", async () => {
+  const proc = startServer({ GITHUB_API_URL: apiUrl });
+  const out = await new Promise((resolve) => {
+    let buf = "";
+    proc.stdout.on("data", (d) => {
+      buf += d.toString();
+      if (buf.includes("\n")) resolve(buf);
+    });
+    proc.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "get_me", arguments: {} } }) + "\n");
+  });
+  proc.stdin.end();
+  const msg = JSON.parse(out.trim());
+  assert.equal(msg.result.isError, true);
+  assert.match(msg.result.content[0].text, /GITHUB_TOKEN/);
+});
+
+test("bad token is reported without echoing it", async () => {
+  const proc = startServer({ GITHUB_TOKEN: "wrong-secret-value", GITHUB_API_URL: apiUrl });
+  const out = await new Promise((resolve) => {
+    let buf = "";
+    proc.stdout.on("data", (d) => {
+      buf += d.toString();
+      if (buf.includes("\n")) resolve(buf);
+    });
+    proc.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "get_me", arguments: {} } }) + "\n");
+  });
+  proc.stdin.end();
+  assert.match(out, /401/);
+  assert.doesNotMatch(out, /wrong-secret-value/);
+});
+
+test("plain http to a non-local API URL is refused at startup", async () => {
+  const proc = startServer({ GITHUB_TOKEN: "test-token", GITHUB_API_URL: "http://example.com" });
+  const code = await new Promise((r) => proc.on("exit", r));
+  assert.equal(code, 1);
+});
+
+
+test("pull requests: create, refuse duplicate open PR, close with update_pull_request, and reopen a new one", async () => {
+  const created = await call("create_pull_request", {
+    repo: "antonbazhenov",
+    title: "GetSert: trainer fixes",
+    head: "fix/getsert-trainer",
+    base: "main",
+    body: "Fixes for GetSert.",
+  });
+  assert.equal(created.isError, false, created.text);
+  assert.equal(created.value.number, 1);
+  assert.equal(created.value.state, "open");
+
+  const dup = await call("create_pull_request", {
+    repo: "antonbazhenov",
+    title: "Duplicate PR",
+    head: "fix/getsert-trainer",
+    base: "main",
+  });
+  assert.equal(dup.isError, true);
+  assert.match(dup.text, /422/);
+
+  const listed = await call("list_pull_requests", { repo: "antonbazhenov", state: "open" });
+  assert.equal(listed.isError, false, listed.text);
+  assert.equal(listed.value.length, 1);
+
+  const fetched = await call("get_pull_request", { repo: "antonbazhenov", pull_number: 1 });
+  assert.equal(fetched.isError, false, fetched.text);
+  assert.equal(fetched.value.title, "GetSert: trainer fixes");
+
+  const closed = await call("update_pull_request", {
+    repo: "antonbazhenov",
+    pull_number: 1,
+    state: "closed",
+  });
+  assert.equal(closed.isError, false, closed.text);
+  assert.equal(closed.value.state, "closed");
+
+  const reopenedNew = await call("create_pull_request", {
+    repo: "antonbazhenov",
+    title: "GetSert: trainer fixes",
+    head: "fix/getsert-trainer",
+    base: "main",
+    body: "Fixes for GetSert.",
+  });
+  assert.equal(reopenedNew.isError, false, reopenedNew.text);
+  assert.equal(reopenedNew.value.number, 2);
+  assert.equal(reopenedNew.value.state, "open");
+});
+
+test("merge_pull_request requires confirm: true", async () => {
+  const blocked = await call("merge_pull_request", { repo: "antonbazhenov", pull_number: 2 });
+  assert.equal(blocked.isError, true);
+  assert.match(blocked.text, /confirm/);
+
+  const merged = await call("merge_pull_request", { repo: "antonbazhenov", pull_number: 2, confirm: true });
+  assert.equal(merged.isError, false, merged.text);
+  assert.equal(merged.value.merged, true);
+});
+
+test("issues and comments: create, update, comment, and list", async () => {
+  const iss = await call("create_issue", { repo: "antonbazhenov", title: "Track bug", body: "Details" });
+  assert.equal(iss.isError, false, iss.text);
+  const num = iss.value.number;
+
+  const comment = await call("add_issue_comment", { repo: "antonbazhenov", issue_number: num, body: "Working on it" });
+  assert.equal(comment.isError, false, comment.text);
+
+  const comments = await call("list_issue_comments", { repo: "antonbazhenov", issue_number: num });
+  assert.equal(comments.isError, false, comments.text);
+  assert.equal(comments.value.length, 1);
+
+  const closed = await call("update_issue", { repo: "antonbazhenov", issue_number: num, state: "closed" });
+  assert.equal(closed.isError, false, closed.text);
+  assert.equal(closed.value.state, "closed");
+});
+
+test("search_repositories and search_pull_requests return mock results", async () => {
+  const repos = await call("search_repositories", { query: "antonbazhenov" });
+  assert.equal(repos.isError, false, repos.text);
+  assert.ok(repos.value.total_count >= 1);
+
+  const prs = await call("search_pull_requests", { query: "repo:Anton4ikk/antonbazhenov" });
+  assert.equal(prs.isError, false, prs.text);
+  assert.ok(prs.value.total_count >= 1);
+});
+
+test("PR writes to repositories of other owners are refused", async () => {
+  const r = await call("create_pull_request", {
+    owner: "someone-else",
+    repo: "theirs",
+    title: "Nope",
+    head: "feature",
+    base: "main",
+  });
+  assert.equal(r.isError, true);
+  assert.match(r.text, /only writes to repositories owned by Anton4ikk/);
+});
+
+test("stdout carried only JSON-RPC messages and the token was never printed", async () => {
+  for (const line of stdoutLines) {
+    const msg = JSON.parse(line);
+    assert.equal(msg.jsonrpc, "2.0");
+  }
+  assert.doesNotMatch(stdoutLines.join("\n") + stderr, /test-token/);
+});
