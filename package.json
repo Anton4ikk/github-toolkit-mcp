@@ -14,7 +14,7 @@
   "engines": {
     "node": ">=18.17"
   },
-  "license": "MIT",
+  "license": "AGPL-3.0-only",
   "author": "Anton Bazhenov",
   "keywords": [
     "mcp",

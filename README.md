@@ -70,4 +70,4 @@ None. The server and test suite use only built-in Node.js modules.
 
 ## License
 
-[MIT](LICENSE), copyright (c) 2026 Anton Bazhenov.
+[GNU Affero General Public License v3.0](LICENSE), copyright (c) 2026 Anton Bazhenov.
