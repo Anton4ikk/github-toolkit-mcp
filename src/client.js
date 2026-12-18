@@ -27,7 +27,7 @@ function resolveApiBase(env) {
   return raw.replace(/\/+$/, "");
 }
 
-export function createClient(env = process.env) {
+export function createClient(env = globalThis.process?.env || {}) {
   const base = resolveApiBase(env);
   let cachedLogin = null;
 
@@ -185,10 +185,40 @@ export function checkInt(value, name) {
   return value;
 }
 
+const utf8Encoder = new TextEncoder();
+const utf8Decoder = new TextDecoder("utf-8", { fatal: false, ignoreBOM: true });
+const utf8StrictDecoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
+export function utf8ToBytes(str) {
+  return utf8Encoder.encode(str);
+}
+
+export function bytesToUtf8(bytes, { fatal = false } = {}) {
+  return (fatal ? utf8StrictDecoder : utf8Decoder).decode(bytes);
+}
+
+export function bytesToBase64(bytes) {
+  let bin = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(bin);
+}
+
+export function base64ToBytes(b64) {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) {
+    bytes[i] = bin.charCodeAt(i);
+  }
+  return bytes;
+}
+
 export function toBase64(content, encoding, label) {
   if (typeof content !== "string") throw new InputError(label + " must be a string");
   if (encoding === undefined || encoding === "utf-8" || encoding === "utf8") {
-    return Buffer.from(content, "utf8").toString("base64");
+    return bytesToBase64(utf8ToBytes(content));
   }
   if (encoding === "base64") {
     const clean = content.replace(/\s+/g, "");

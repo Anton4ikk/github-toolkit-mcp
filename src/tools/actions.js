@@ -7,6 +7,8 @@ import {
   checkNonEmpty,
   checkInt,
   encodeSegments,
+  utf8ToBytes,
+  bytesToUtf8,
   resolveRepo,
 } from "../client.js";
 
@@ -225,8 +227,8 @@ export const actionTools = [
       const clip = (txt) => {
         if (!args.tail_bytes) return txt;
         const n = checkInt(args.tail_bytes, "tail_bytes");
-        const buf = Buffer.from(txt, "utf8");
-        return buf.length <= n ? txt : buf.subarray(buf.length - n).toString("utf8");
+        const bytes = utf8ToBytes(txt);
+        return bytes.length <= n ? txt : bytesToUtf8(bytes.subarray(bytes.length - n));
       };
       if (args.job_id !== undefined) {
         const jid = checkInt(args.job_id, "job_id");

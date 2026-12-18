@@ -12,6 +12,9 @@ import {
   checkNonEmpty,
   encodeSegments,
   toBase64,
+  base64ToBytes,
+  bytesToBase64,
+  bytesToUtf8,
   resolveRepo,
 } from "../client.js";
 
@@ -304,16 +307,23 @@ export const repoTools = [
         const blob = await client.request("GET", root + "/git/blobs/" + data.sha);
         data.content = blob.content;
       }
-      const buf = Buffer.from(String(data.content || "").replace(/\s+/g, ""), "base64");
-      const text = buf.toString("utf8");
-      const isText = Buffer.from(text, "utf8").equals(buf) && !buf.includes(0);
+      const bytes = base64ToBytes(String(data.content || "").replace(/\s+/g, ""));
+      let text = null;
+      let isText = !bytes.includes(0);
+      if (isText) {
+        try {
+          text = bytesToUtf8(bytes, { fatal: true });
+        } catch {
+          isText = false;
+        }
+      }
       return {
         type: "file",
         path: data.path,
         sha: data.sha,
         size: data.size,
         encoding: isText ? "utf-8" : "base64",
-        content: isText ? text : buf.toString("base64"),
+        content: isText ? text : bytesToBase64(bytes),
       };
     },
   },
