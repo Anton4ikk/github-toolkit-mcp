@@ -1,0 +1,136 @@
+# Tool Reference (78 Tools)
+
+All 78 tools are exposed identically across local `stdio`, Cloudflare Workers, and the Linux VPS Node.js HTTP server.
+
+## Built-in safety defaults
+
+* **Reads** work on any public or private repository your `GITHUB_TOKEN` can access.
+* **Writes** are restricted to repositories owned by the authenticated GitHub account.
+* **`merge_pull_request`** requires `confirm: true`.
+* **No destructive footguns:** there are no tools to delete repositories or force push.
+
+---
+
+## Repositories and Git (20)
+
+| Tool | Access | Description |
+| --- | --- | --- |
+| `get_me` | read | Return the GitHub account the configured token belongs to. |
+| `list_my_repositories` | read | List repositories accessible to the authenticated account. |
+| `get_repository` | read | Get basic information about a repository, including its default branch and visibility. |
+| `create_repository` | write | Create a new repository in the authenticated account. Visibility is `public` or `private` (default `private`). Set `auto_init` to `true` to add an initial README. |
+| `list_branches` | read | List branches of a repository. |
+| `get_branch` | read | Get details of a single branch. |
+| `create_branch` | write | Create a branch from another branch (or from the default branch). Fails if the branch already exists. |
+| `list_commits` | read | List commits on a branch or repository. |
+| `get_commit` | read | Get details of a single commit. |
+| `compare_commits` | read | Compare two commits, branches, or tags. |
+| `get_file_contents` | read | Read a file or list a directory in a repository. For a file it returns the content and the blob SHA. |
+| `create_or_update_file` | write | Create or replace one file and commit it to a branch. To replace an existing file, pass its current blob SHA from `get_file_contents` on the same branch. |
+| `push_files` | write | Commit several files to a branch in a single commit using the Git Data API. Other files on the branch stay as they are, and branch updates are never forced. |
+| `get_git_tree` | read | Get a git tree by branch, tag, commit SHA, or tree SHA. |
+| `list_tags` | read | List tags in a repository. |
+| `get_tag` | read | Get details for a tag by name, including the annotated tag object if it is an annotated tag. |
+| `list_releases` | read | List releases in a repository. |
+| `get_latest_release` | read | Get the latest published release of a repository. |
+| `get_release_by_tag` | read | Get a release by its tag name. |
+| `list_repository_collaborators` | read | List collaborators on a repository. |
+
+---
+
+## Pull requests and reviews (18)
+
+| Tool | Access | Description |
+| --- | --- | --- |
+| `list_pull_requests` | read | List pull requests in a repository. |
+| `get_pull_request` | read | Get details of a pull request. |
+| `get_pull_request_diff` | read | Get the unified diff of a pull request. |
+| `list_pull_request_files` | read | List files changed in a pull request. |
+| `list_pull_request_commits` | read | List commits on a pull request. |
+| `list_pull_request_comments` | read | List top-level conversation comments on a pull request. |
+| `list_pull_request_review_comments` | read | List inline code review comments on a pull request. |
+| `list_pull_request_reviews` | read | List reviews submitted on a pull request. |
+| `create_pull_request` | write | Create a pull request from a head branch into a base branch. |
+| `update_pull_request` | write | Update a pull request title, body, state, base branch, or maintainer edit setting. |
+| `set_pull_request_draft` | write | Convert a pull request to draft (`draft: true`) or mark it ready for review (`draft: false`) via GraphQL. |
+| `update_pull_request_branch` | write | Update a pull request branch with the latest changes from its base branch. |
+| `merge_pull_request` | write | Merge a pull request. Requires `confirm: true` because merging cannot be undone. |
+| `create_pull_request_review` | write | Create a pull request review. Omit `event` to start a pending review. |
+| `reply_to_pull_request_review_comment` | write | Reply to an existing pull request review comment. |
+| `add_comment_to_pending_review` | write | Add an inline comment to a pending pull request review via GraphQL. |
+| `submit_pending_pull_request_review` | write | Submit a pending pull request review as `APPROVE`, `REQUEST_CHANGES`, or `COMMENT`. |
+| `delete_pending_pull_request_review` | write | Discard a pending pull request review and its queued comments. |
+
+---
+
+## Issues, labels, and sub-issues (16)
+
+| Tool | Access | Description |
+| --- | --- | --- |
+| `list_issues` | read | List issues in a repository. |
+| `get_issue` | read | Get details of an issue. |
+| `create_issue` | write | Create a new issue in a repository. |
+| `update_issue` | write | Update an existing issue. |
+| `list_issue_comments` | read | List comments on an issue. |
+| `get_issue_comment` | read | Get a single issue comment by ID. |
+| `add_issue_comment` | write | Add a comment to an issue or pull request. |
+| `list_labels` | read | List labels in a repository. |
+| `get_label` | read | Get a label by name. |
+| `create_label` | write | Create a label in a repository. |
+| `update_label` | write | Update a label's name, color, or description. |
+| `delete_label` | write | Delete a label from a repository. |
+| `list_sub_issues` | read | List sub-issues of an issue. |
+| `add_sub_issue` | write | Attach an existing issue as a sub-issue of `issue_number`. |
+| `remove_sub_issue` | write | Detach a sub-issue from its parent issue without deleting the issue. |
+| `reprioritize_sub_issue` | write | Reorder a sub-issue relative to `after_id` or `before_id` (pass exactly one). |
+
+---
+
+## Actions and statuses (9)
+
+| Tool | Access | Description |
+| --- | --- | --- |
+| `get_commit_combined_status` | read | Get the combined commit status for a ref (branch, tag, or SHA). |
+| `list_check_runs_for_ref` | read | List check runs for a git ref. |
+| `list_workflows` | read | List GitHub Actions workflows in a repository. |
+| `get_workflow` | read | Get a workflow by ID or filename. |
+| `list_workflow_runs` | read | List workflow runs for a repository or for a specific workflow. |
+| `get_workflow_run` | read | Get details of a workflow run. |
+| `list_workflow_run_jobs` | read | List jobs for a workflow run. |
+| `get_job` | read | Get details of a workflow job. |
+| `get_job_logs` | read | Get plain-text logs for a workflow job, or for failed jobs in a workflow run. |
+
+---
+
+## Discussions (8)
+
+| Tool | Access | Description |
+| --- | --- | --- |
+| `list_discussion_categories` | read | List discussion categories in a repository via GraphQL. |
+| `list_discussions` | read | List discussions in a repository via GraphQL. |
+| `get_discussion` | read | Get a single discussion by number via GraphQL. |
+| `get_discussion_comments` | read | List comments on a discussion via GraphQL. |
+| `add_discussion_comment` | write | Add a comment or reply to a discussion via GraphQL. |
+| `update_discussion_comment` | write | Edit a discussion comment via GraphQL. |
+| `delete_discussion_comment` | write | Delete a discussion comment via GraphQL. |
+| `mark_discussion_comment_as_answer` | write | Mark (`answer: true`) or unmark (`answer: false`) a discussion comment as the accepted answer via GraphQL. |
+
+---
+
+## Search (7)
+
+| Tool | Access | Description |
+| --- | --- | --- |
+| `search_code` | read | Search code across GitHub repositories. |
+| `search_commits` | read | Search commits across GitHub repositories. |
+| `search_issues` | read | Search issues across GitHub. |
+| `search_pull_requests` | read | Search pull requests across GitHub. |
+| `search_repositories` | read | Search repositories on GitHub. |
+| `search_users` | read | Search users across GitHub. |
+| `search_orgs` | read | Search organizations across GitHub. |
+
+## Related docs
+
+* [Project overview](../README.md)
+* [Installation overview](../INSTALL.md)
+* [Configuration and security](configuration.md)

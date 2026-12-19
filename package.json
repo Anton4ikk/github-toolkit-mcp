@@ -1,14 +1,16 @@
 {
   "name": "github-toolkit-mcp",
   "version": "2.0.0",
-  "description": "Zero-dependency MCP server for GitHub (local stdio or Cloudflare Workers HTTP) covering repositories, commits, pull requests, issues, discussions, Actions, and search",
+  "description": "Zero-dependency MCP server for GitHub (local stdio, Cloudflare Workers, or Linux VPS HTTP) covering repositories, commits, pull requests, issues, discussions, Actions, and search",
   "type": "module",
   "main": "src/index.js",
   "bin": {
-    "github-toolkit-mcp": "src/index.js"
+    "github-toolkit-mcp": "src/index.js",
+    "github-toolkit-mcp-http": "src/http.js"
   },
   "scripts": {
     "start": "node src/index.js",
+    "start:http": "node src/http.js",
     "test": "node --test test/*.test.js"
   },
   "engines": {

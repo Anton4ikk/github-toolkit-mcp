@@ -1,0 +1,62 @@
+# Configuration and Security
+
+## Environment variables
+
+| Variable / Secret | Modes | Default | Purpose |
+| --- | --- | --- | --- |
+| `GITHUB_TOKEN` | All | (required) | Your GitHub personal access token. Required for every GitHub API call. |
+| `GITHUB_PERSONAL_ACCESS_TOKEN` | All | (none) | Fallback variable checked when `GITHUB_TOKEN` is not set. |
+| `MCP_ACCESS_TOKEN` | Workers & VPS HTTP | (required) | Bearer token required in `Authorization: Bearer <token>` on `POST /mcp`. Both HTTP runtimes refuse to serve traffic if this is missing. |
+| `HOST` | VPS HTTP (`src/http.js`) | `127.0.0.1` | Bind address for the Node.js HTTP server. Keep loopback when running behind Caddy or Nginx. |
+| `PORT` | VPS HTTP (`src/http.js`) | `8787` | Listening port for the Node.js HTTP server (`0` to `65535`). |
+| `MAX_BODY_BYTES` | VPS HTTP (`src/http.js`) | `10485760` (10 MB) | Maximum accepted HTTP request body size before returning HTTP `413`. |
+| `GITHUB_API_URL` | All | `https://api.github.com` | Base URL for GitHub API requests. Useful for GitHub Enterprise Server or local tests. Plain `http://` is accepted only for localhost (`localhost`, `127.0.0.1`, `::1`). |
+
+---
+
+## GitHub token permissions
+
+A **fine-grained personal access token** is recommended so you can scope access to specific repositories and only the permissions you need.
+
+| Permission | Access level | Needed for |
+| --- | --- | --- |
+| **Contents** | Read and write | Reading files, creating branches, `create_or_update_file`, `push_files`, tags, and releases |
+| **Pull requests** | Read and write | Reading, creating, updating, reviewing, and merging PRs |
+| **Issues** | Read and write | Reading, creating, updating, commenting on issues, labels, and sub-issues |
+| **Discussions** | Read and write | Reading and participating in GraphQL Discussions |
+| **Actions** | Read | Listing workflows, runs, jobs, check runs, and downloading job logs |
+| **Metadata** | Read | Automatically included by GitHub on fine-grained tokens |
+
+If you want to create new repositories with `create_repository`, your token must also allow repository creation on your account (for example a classic PAT with `repo` scope, or an account-scoped fine-grained token where supported).
+
+Read-only usage: if you only want read access, grant **Read-only** permissions on the GitHub token. All write calls will fail cleanly at GitHub's API boundary.
+
+---
+
+## Authentication and security model
+
+### Remote HTTP endpoints (`src/worker.js` and `src/http.js`)
+
+* **Fail closed:** If `MCP_ACCESS_TOKEN` is missing or blank, the Cloudflare Worker returns HTTP `500` on every request and `src/http.js` exits immediately at startup.
+* **Constant-time Bearer verification:** Incoming `Authorization: Bearer <token>` headers are hashed with SHA-256 and compared in constant time before any JSON-RPC body is parsed or dispatched.
+* **Strict routing and methods:** Only `POST /mcp` is accepted. Other paths return `404`; other HTTP methods on `/mcp` return `405` with `Allow: POST`.
+* **Separate credentials:** `MCP_ACCESS_TOKEN` authenticates your MCP client to your server, while `GITHUB_TOKEN` authenticates your server to GitHub. Rotating `MCP_ACCESS_TOKEN` does not require revoking `GITHUB_TOKEN`.
+
+### Tool-level safety guardrails
+
+* **Owner-scoped writes:** Every write tool checks the authenticated user login from GitHub (`get_me`) and refuses to modify repositories owned by any other user or organization.
+* **Explicit merge confirmation:** `merge_pull_request` rejects requests unless `confirm: true` is passed.
+* **No destructive repository tools:** There are no tools to delete repositories, delete branches, or force push.
+* **Input validation:** File paths reject traversal segments (`..`) and invalid branch refs before calling GitHub.
+* **No secret echoing:** Error messages and logs never print `GITHUB_TOKEN` or `MCP_ACCESS_TOKEN`.
+
+### Single-user scope
+
+Both remote HTTP setups are designed for single-user personal use (one `GITHUB_TOKEN` per server instance). If multiple people need to share one hosted server with their own GitHub accounts, put per-user OAuth in front of the server instead of sharing a single token.
+
+## Related docs
+
+* [Local stdio setup](local-stdio.md)
+* [Cloudflare Workers setup](cloudflare-workers.md)
+* [Linux VPS setup](linux-vps.md)
+* [Tool reference](tools.md)
