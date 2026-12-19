@@ -5,7 +5,7 @@ const sha1 = (buf) => crypto.createHash("sha1").update(buf).digest("hex");
 const blobSha = (buf) => sha1(Buffer.concat([Buffer.from("blob " + buf.length + "\0"), buf]));
 
 export function createMockGitHub({ token = "test-token", login = "Anton4ikk" } = {}) {
-  const state = { repos: new Map(), requests: [], unauthorized: 0 };
+  const state = { repos: new Map(), requests: [], unauthorized: 0, conflictOnRef: null };
   let counter = 0;
   const newSha = () => sha1(Buffer.from("obj" + ++counter + Math.random()));
 
@@ -175,7 +175,7 @@ export function createMockGitHub({ token = "test-token", login = "Anton4ikk" } =
           repo.refs.set(branch, cs);
           return send(res, parents.length ? 200 : 201, {
             content: { path, sha: bs },
-            commit: { sha: cs, html_url: "https://github.com/" + owner + "/" + name + "/commit/" + cs },
+            commit: { sha: cs, html_url: "https://github.com/" + owner + "/" + name + "/commit/" + cs, tree: { sha: ts } },
           });
         }
       }
@@ -278,6 +278,8 @@ export function createMockGitHub({ token = "test-token", login = "Anton4ikk" } =
       }
 
       if (rest[0] === "git") {
+        if (state.conflictOnRef && rest[1] === "ref") return send(res, 409, { message: state.conflictOnRef });
+        if (repo.refs.size === 0) return send(res, 409, { message: "Git Repository is empty." });
         if (rest[1] === "ref" && rest[2] === "heads" && req.method === "GET") {
           const branch = rest.slice(3).join("/");
           const sha = repo.refs.get(branch);

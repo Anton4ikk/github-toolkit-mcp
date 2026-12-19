@@ -237,7 +237,7 @@ test("create_repository defaults to private", async () => {
 test("push_files can make the first commit in an empty repository", async () => {
   const r = await call("push_files", { repo: "empty-repo", branch: "main", message: "First commit", files: [{ path: "README.md", content: "# empty\n" }, { path: "LICENSE", content: "MIT\n" }] });
   assert.equal(r.isError, false, r.text);
-  assert.equal(r.value.parent_sha, null);
+  assert.ok(r.value.parent_sha);
   assert.deepEqual(mock.filesOn("Anton4ikk", "empty-repo", "main"), { "README.md": "# empty\n", LICENSE: "MIT\n" });
 });
 
@@ -412,4 +412,63 @@ test("stdout carried only JSON-RPC messages and the token was never printed", as
     assert.equal(msg.jsonrpc, "2.0");
   }
   assert.doesNotMatch(stdoutLines.join("\n") + stderr, /test-token/);
+});
+
+test("create_or_update_file makes the first commit in an empty repository", async () => {
+  mock.addRepo("Anton4ikk", "empty-cuf", {});
+  const before = mock.state.requests.length;
+  const r = await call("create_or_update_file", { repo: "empty-cuf", branch: "main", path: "README.md", content: "# hi\n", message: "Initial commit" });
+  assert.equal(r.isError, false, r.text);
+  assert.ok(r.value.commit_sha);
+  const reqs = mock.state.requests.slice(before);
+  assert.ok(reqs.some((q) => q.method === "GET" && q.path.endsWith("/git/ref/heads/main")));
+  assert.ok(reqs.some((q) => q.method === "PUT" && q.path.endsWith("/contents/README.md")));
+  assert.deepEqual(mock.filesOn("Anton4ikk", "empty-cuf", "main"), { "README.md": "# hi\n" });
+});
+
+test("push_files with one file in an empty repository uses only the Contents API", async () => {
+  mock.addRepo("Anton4ikk", "empty-one", {});
+  const before = mock.state.requests.length;
+  const r = await call("push_files", { repo: "empty-one", branch: "main", message: "First", files: [{ path: "README.md", content: "# one\n" }] });
+  assert.equal(r.isError, false, r.text);
+  assert.equal(r.value.parent_sha, null);
+  assert.deepEqual(r.value.files, ["README.md"]);
+  const reqs = mock.state.requests.slice(before);
+  assert.ok(reqs.some((q) => q.method === "GET" && q.path.endsWith("/branches")));
+  assert.ok(reqs.some((q) => q.method === "PUT" && q.path.endsWith("/contents/README.md")));
+  assert.equal(reqs.filter((q) => q.path.includes("/git/blobs")).length, 0);
+  assert.deepEqual(mock.filesOn("Anton4ikk", "empty-one", "main"), { "README.md": "# one\n" });
+});
+
+test("push_files with several files in an empty repository bootstraps then commits the rest", async () => {
+  mock.addRepo("Anton4ikk", "empty-many", {});
+  const before = mock.state.requests.length;
+  const r = await call("push_files", { repo: "empty-many", branch: "main", message: "First", files: [{ path: "README.md", content: "# many\n" }, { path: "src/a.js", content: "a\n" }, { path: "LICENSE", content: "MIT\n" }] });
+  assert.equal(r.isError, false, r.text);
+  assert.ok(r.value.parent_sha);
+  assert.deepEqual(r.value.files, ["README.md", "src/a.js", "LICENSE"]);
+  const reqs = mock.state.requests.slice(before);
+  const puts = reqs.filter((q) => q.method === "PUT" && q.path.includes("/contents/"));
+  assert.equal(puts.length, 1);
+  assert.ok(puts[0].path.endsWith("/contents/README.md"));
+  assert.equal(reqs.filter((q) => q.method === "POST" && q.path.endsWith("/git/blobs")).length, 2);
+  const patch = reqs.find((q) => q.method === "PATCH" && q.path.endsWith("/git/refs/heads/main"));
+  assert.ok(patch);
+  assert.equal(patch.body.force, false);
+  assert.deepEqual(mock.filesOn("Anton4ikk", "empty-many", "main"), { "README.md": "# many\n", "src/a.js": "a\n", LICENSE: "MIT\n" });
+});
+
+test("unrelated 409 errors on the branch lookup are not swallowed", async () => {
+  mock.state.conflictOnRef = "Some other conflict";
+  try {
+    const a = await call("push_files", { repo: "antonbazhenov", branch: "main", message: "x", files: [{ path: "z.txt", content: "z" }] });
+    assert.equal(a.isError, true);
+    assert.match(a.text, /409/);
+    const b = await call("create_or_update_file", { repo: "antonbazhenov", branch: "main", path: "z.txt", content: "z", message: "x" });
+    assert.equal(b.isError, true);
+    assert.match(b.text, /409/);
+  } finally {
+    mock.state.conflictOnRef = null;
+  }
+  assert.equal(mock.filesOn("Anton4ikk", "antonbazhenov", "main")["z.txt"], undefined);
 });

@@ -28,20 +28,45 @@ function repoSummary(r) {
   };
 }
 
+function isEmptyRepoError(err) {
+  if (!err || err.status !== 409) return false;
+  const msg = err.details && typeof err.details === "object" ? err.details.message : err.details;
+  return typeof msg === "string" && /git repository is empty/i.test(msg);
+}
+
 async function getBranchHead(client, root, branch) {
-  return client.request("GET", root + "/git/ref/heads/" + encodeSegments(branch), { allow404: true });
+  try {
+    return await client.request("GET", root + "/git/ref/heads/" + encodeSegments(branch), { allow404: true });
+  } catch (err) {
+    if (isEmptyRepoError(err)) return null;
+    throw err;
+  }
 }
 
 async function initialCommit(client, root, branch, message, prepared) {
+  // GitHub rejects the Git Data API on an empty repository, so the first file goes through the Contents API.
+  const [firstFile, ...others] = prepared;
+  const first = await client.request("PUT", root + "/contents/" + checkPath(firstFile.path), {
+    body: { message, content: firstFile.content, branch },
+  });
+  const firstCommitSha = first.commit.sha;
+  if (others.length === 0) {
+    return { branch, commit_sha: firstCommitSha, commit_url: first.commit.html_url, parent_sha: null, files: [firstFile.path] };
+  }
+  let firstTreeSha = first.commit.tree && first.commit.tree.sha;
+  if (!firstTreeSha) {
+    const c = await client.request("GET", root + "/git/commits/" + firstCommitSha);
+    firstTreeSha = c.tree.sha;
+  }
   const entries = [];
-  for (const f of prepared) {
+  for (const f of others) {
     const blob = await client.request("POST", root + "/git/blobs", { body: { content: f.content, encoding: "base64" } });
     entries.push({ path: f.path, mode: "100644", type: "blob", sha: blob.sha });
   }
-  const tree = await client.request("POST", root + "/git/trees", { body: { tree: entries } });
-  const commit = await client.request("POST", root + "/git/commits", { body: { message, tree: tree.sha, parents: [] } });
-  await client.request("POST", root + "/git/refs", { body: { ref: "refs/heads/" + branch, sha: commit.sha } });
-  return { branch, commit_sha: commit.sha, commit_url: commit.html_url, parent_sha: null, files: prepared.map((f) => f.path) };
+  const tree = await client.request("POST", root + "/git/trees", { body: { base_tree: firstTreeSha, tree: entries } });
+  const commit = await client.request("POST", root + "/git/commits", { body: { message, tree: tree.sha, parents: [firstCommitSha] } });
+  await client.request("PATCH", root + "/git/refs/heads/" + encodeSegments(branch), { body: { sha: commit.sha, force: false } });
+  return { branch, commit_sha: commit.sha, commit_url: commit.html_url, parent_sha: firstCommitSha, files: prepared.map((f) => f.path) };
 }
 
 export const repoTools = [
