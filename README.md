@@ -109,6 +109,16 @@ The test suite runs against a local mock GitHub API and covers the stdio server,
 
 ---
 
+## Part of a self-hosted MCP suite
+
+* **GitHub Toolkit MCP** (you are here): Full GitHub workflows for your assistant, 78 tools, zero dependencies.
+* [Shared Memory MCP](https://github.com/Anton4ikk/shared-memory-storage): A shared notebook and file store, so agents can hand off work to each other.
+* [iCloud Mail MCP](https://github.com/Anton4ikk/icloud-mail-mcp): Read, search, and send iCloud Mail from your assistant with an app-specific password.
+
+All three run on your own infrastructure, speak the same MCP transports, and protect remote endpoints with Bearer tokens.
+
+---
+
 ## Credits
 
 * [GitHub MCP Server](https://github.com/github/github-mcp-server), whose tool naming inspired many of the tool names here.
