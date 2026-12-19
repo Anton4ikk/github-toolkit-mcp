@@ -84,7 +84,7 @@ Once connected in any mode, call `get_me` to confirm it returns your GitHub logi
 | **Discussions** | 8 | Browse GraphQL categories, discussions, and comments; post, edit, delete, and mark accepted answers |
 | **Search** | 7 | Search code, commits, issues, pull requests, repositories, users, and organizations |
 
-Browse the complete list with read/write annotations and safety rules in [docs/tools.md](docs/tools.md).
+Browse the complete list with read/write annotations and safety rules in [docs/tools.md](docs/tools.md). Editing `.github/workflows/` requires the token's [separate workflow-write permission](docs/configuration.md#github-token-permissions).
 
 ---
 

@@ -209,6 +209,29 @@ test("create_or_update_file requires the sha to replace a file, then updates it"
   assert.equal(mock.filesOn("Anton4ikk", "antonbazhenov", "fix/getsert-trainer")["notes/todo.txt"], "two\n");
 });
 
+test("workflow permission denials explain how to grant the missing scope for both commit tools", async () => {
+  const branch = "fix/getsert-trainer";
+  const repo = "antonbazhenov";
+  const path = ".github/workflows/ci.yml";
+  const content = "name: CI\n";
+  const message = "Add CI";
+  mock.state.denyWorkflowWrites = true;
+  try {
+    const single = await call("create_or_update_file", { repo, branch, path, content, message });
+    const batch = await call("push_files", { repo, branch, message, files: [{ path, content }] });
+    for (const result of [single, batch]) {
+      assert.equal(result.isError, true);
+      assert.match(result.text, /failed with 403: Resource not accessible by personal access token/);
+      assert.match(result.text, /fine-grained PAT needs Contents and Workflows/);
+      assert.match(result.text, /classic PAT needs the workflow scope/);
+      assert.doesNotMatch(result.text, /test-token/);
+    }
+    assert.equal(mock.filesOn("Anton4ikk", repo, branch)[path], undefined);
+  } finally {
+    mock.state.denyWorkflowWrites = false;
+  }
+});
+
 test("binary content via base64 round trip", async () => {
   const bytes = Buffer.from([0, 1, 2, 255, 254, 0, 10]);
   const w = await call("create_or_update_file", { repo: "antonbazhenov", branch: "main", path: "img.bin", content: bytes.toString("base64"), encoding: "base64", message: "Add binary" });

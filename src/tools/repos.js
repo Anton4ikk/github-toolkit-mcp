@@ -355,7 +355,7 @@ export const repoTools = [
   {
     name: "create_or_update_file",
     description:
-      "Create or replace one file and commit it to a branch. To replace an existing file, pass its current blob sha from get_file_contents on the same branch.",
+      "Create or replace one file and commit it to a branch. To replace an existing file, pass its current blob sha from get_file_contents on the same branch. Editing .github/workflows/ requires Workflows: Read and write on a fine-grained PAT, or the workflow scope on a classic PAT.",
     inputSchema: {
       type: "object",
       properties: {
@@ -407,7 +407,7 @@ export const repoTools = [
   {
     name: "push_files",
     description:
-      "Commit several files to a branch in a single commit using the Git Data API. Other files on the branch stay as they are, and branch updates are never forced.",
+      "Commit several files to a branch in a single commit using the Git Data API. Other files on the branch stay as they are, and branch updates are never forced. Editing .github/workflows/ requires Workflows: Read and write on a fine-grained PAT, or the workflow scope on a classic PAT.",
     inputSchema: {
       type: "object",
       properties: {

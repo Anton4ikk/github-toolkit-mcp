@@ -27,6 +27,14 @@ function resolveApiBase(env) {
   return raw.replace(/\/+$/, "");
 }
 
+function writesWorkflow(method, path, body) {
+  if (method === "PUT" && /^\/repos\/[^/]+\/[^/]+\/contents\/\.github\/workflows\//.test(path)) {
+    return true;
+  }
+  return method === "POST" && path.endsWith("/git/trees") &&
+    Array.isArray(body?.tree) && body.tree.some((entry) => entry.path?.startsWith(".github/workflows/"));
+}
+
 export function createClient(env = globalThis.process?.env || {}) {
   const base = resolveApiBase(env);
   let cachedLogin = null;
@@ -87,7 +95,9 @@ export function createClient(env = globalThis.process?.env || {}) {
       let hint = "";
       if (res.status === 401) hint = " The token is invalid, expired or revoked.";
       if (res.status === 403 && res.headers.get("x-ratelimit-remaining") === "0") hint = " The API rate limit is exhausted.";
-      else if (res.status === 403) hint = " The token may lack the required permission for this repository.";
+      else if (res.status === 403 && writesWorkflow(method, path, body)) {
+        hint = " For writes to .github/workflows/, check GITHUB_TOKEN: a fine-grained PAT needs Contents and Workflows (both Read and write); a classic PAT needs the workflow scope in addition to repository access.";
+      } else if (res.status === 403) hint = " The token may lack the required permission for this repository.";
       throw new GitHubError("GitHub API " + method + " " + path + " failed with " + res.status + ": " + msg + extra + "." + hint, res.status, data);
     }
     if (raw) return text;

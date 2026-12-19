@@ -99,6 +99,8 @@ Because `MCP_ACCESS_TOKEN` and `GITHUB_TOKEN` are separate, you can rotate your 
 npx wrangler secret put MCP_ACCESS_TOKEN
 ```
 
+To replace the upstream GitHub PAT, use `npx wrangler secret put GITHUB_TOKEN` instead and enter it at the private prompt. This does not change `MCP_ACCESS_TOKEN`. For commits under `.github/workflows/`, check the [GitHub token permissions](configuration.md#github-token-permissions) before replacing the secret.
+
 ## Security notes
 
 * Anyone holding `MCP_ACCESS_TOKEN` can invoke the server with the permissions of `GITHUB_TOKEN` (writes remain limited to repositories owned by the GitHub token account).
