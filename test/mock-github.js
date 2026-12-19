@@ -5,7 +5,7 @@ const sha1 = (buf) => crypto.createHash("sha1").update(buf).digest("hex");
 const blobSha = (buf) => sha1(Buffer.concat([Buffer.from("blob " + buf.length + "\0"), buf]));
 
 export function createMockGitHub({ token = "test-token", login = "Anton4ikk" } = {}) {
-  const state = { repos: new Map(), requests: [], unauthorized: 0, conflictOnRef: null };
+  const state = { repos: new Map(), requests: [], unauthorized: 0, conflictOnRef: null, denyWorkflowWrites: false };
   let counter = 0;
   const newSha = () => sha1(Buffer.from("obj" + ++counter + Math.random()));
 
@@ -152,6 +152,9 @@ export function createMockGitHub({ token = "test-token", login = "Anton4ikk" } =
           return send(res, 200, { type: "file", path, sha: e.sha, size: buf.length, encoding: "base64", content: buf.toString("base64") });
         }
         if (req.method === "PUT") {
+          if (state.denyWorkflowWrites && path.startsWith(".github/workflows/")) {
+            return send(res, 403, { message: "Resource not accessible by personal access token" });
+          }
           const branch = body.branch;
           let tree = treeOfBranch(repo, branch);
           const parents = [];
@@ -330,6 +333,9 @@ export function createMockGitHub({ token = "test-token", login = "Anton4ikk" } =
           return send(res, 200, { sha: rest[2], truncated: false, tree: [...t].map(([path, e]) => ({ path, ...e })) });
         }
         if (rest[1] === "trees" && req.method === "POST") {
+          if (state.denyWorkflowWrites && body.tree.some((entry) => entry.path.startsWith(".github/workflows/"))) {
+            return send(res, 403, { message: "Resource not accessible by personal access token" });
+          }
           const base = body.base_tree ? repo.trees.get(body.base_tree) : new Map();
           if (!base) return send(res, 422, { message: "base_tree not found" });
           const t = new Map(base);

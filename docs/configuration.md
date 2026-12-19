@@ -25,9 +25,14 @@ A **fine-grained personal access token** is recommended so you can scope access 
 | **Issues** | Read and write | Reading, creating, updating, commenting on issues, labels, and sub-issues |
 | **Discussions** | Read and write | Reading and participating in GraphQL Discussions |
 | **Actions** | Read | Listing workflows, runs, jobs, check runs, and downloading job logs |
+| **Workflows** | Read and write (optional) | Creating or updating files under `.github/workflows/` with `create_or_update_file` or `push_files`; grant alongside **Contents: Read and write** only on repositories that need workflow edits |
 | **Metadata** | Read | Automatically included by GitHub on fine-grained tokens |
 
 If you want to create new repositories with `create_repository`, your token must also allow repository creation on your account (for example a classic PAT with `repo` scope, or an account-scoped fine-grained token where supported).
+
+**Workflow file writes.** Actions access is distinct from Workflows access. A tool can be available in MCP even if GitHub rejects the underlying write. A `403 Resource not accessible by personal access token` while editing `.github/workflows/` can indicate missing Workflows permission, even when ordinary file commits succeed. For classic PATs, add the `workflow` scope in addition to the repository scope (`repo` for private repository access). [GitHub's permission requirements](https://docs.github.com/en/rest/repos/contents#create-or-update-file-contents).
+
+Apply any replacement PAT to the server's `GITHUB_TOKEN` through its secret store or private environment configuration, not to the client's `MCP_ACCESS_TOKEN`. Never paste either token into a chat. See [Worker secret rotation](cloudflare-workers.md#rotating-secrets) for Cloudflare deployments.
 
 Read-only usage: if you only want read access, grant **Read-only** permissions on the GitHub token. All write calls will fail cleanly at GitHub's API boundary.
 

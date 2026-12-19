@@ -38,6 +38,8 @@ All 78 tools are exposed identically across local `stdio`, Cloudflare Workers, a
 
 ---
 
+Both commit tools need [additional token permission](configuration.md#github-token-permissions) when writing files under `.github/workflows/`: **Workflows: Read and write** in a fine-grained PAT, or the `workflow` scope in a classic PAT.
+
 ## Pull requests and reviews (18)
 
 | Tool | Access | Description |
