@@ -96,9 +96,10 @@ test("ping", async () => {
 test("tools/list exposes the full toolkit without repository deletion or force push", async () => {
   const res = await request("tools/list");
   const names = res.result.tools.map((t) => t.name);
-  assert.equal(names.length, 85);
+  assert.equal(names.length, 86);
   for (const expected of [
     "get_me",
+    "get_ci_failure_summary",
     "create_branch",
     "create_or_update_file",
     "create_repository",
