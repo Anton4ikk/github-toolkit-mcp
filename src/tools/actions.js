@@ -1,4 +1,5 @@
 import {
+  GitHubError,
   InputError,
   READ,
   WRITE,
@@ -12,6 +13,7 @@ import {
   bytesToUtf8,
   resolveRepo,
 } from "../client.js";
+import { compactJob, compactLog, failedJob } from "./ci-failure.js";
 
 export const actionTools = [
   {
@@ -283,8 +285,58 @@ export const actionTools = [
     },
   },
   {
+    name: "get_ci_failure_summary",
+    description: "Start here to explain a failed GitHub Actions run. Get the failed job/step, link, and a short error excerpt for up to three jobs. Use get_job_logs only if more detail is needed. Supply either run_id or job_id.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        owner: OWNER_PROP,
+        repo: REPO_PROP,
+        run_id: { type: "integer", minimum: 1, description: "Workflow run ID; inspects the latest attempt (first 100 jobs)" },
+        job_id: { type: "integer", minimum: 1, description: "Inspect one workflow job" },
+      },
+      required: ["repo"],
+      additionalProperties: false,
+    },
+    annotations: READ,
+    async run(client, args) {
+      const byJob = args.job_id !== undefined;
+      if (byJob === (args.run_id !== undefined)) throw new InputError("Provide exactly one of job_id or run_id");
+      const id = byJob ? checkInt(args.job_id, "job_id") : checkInt(args.run_id, "run_id");
+      const { root } = await resolveRepo(client, args, { write: false });
+      async function summarize(job) {
+        const summary = compactJob(job);
+        if (!failedJob(job)) return { ...summary, log_status: "not_requested" };
+        try {
+          const log = await client.request("GET", root + "/actions/jobs/" + job.id + "/logs", { accept: "*/*", raw: true });
+          return { ...summary, ...compactLog(log) };
+        } catch (err) {
+          if (!(err instanceof GitHubError) || ![404, 410].includes(err.status)) throw err;
+          return { ...summary, log_status: "unavailable", log_http_status: err.status };
+        }
+      }
+      if (byJob) {
+        const job = await client.request("GET", root + "/actions/jobs/" + id);
+        return summarize(job);
+      }
+      const res = await client.request("GET", root + "/actions/runs/" + id + "/jobs", { query: { filter: "latest", per_page: 100 } });
+      const jobs = res.jobs ?? [];
+      const failed = jobs.filter(failedJob);
+      const summaries = [];
+      for (const job of failed.slice(0, 3)) summaries.push(await summarize(job));
+      return {
+        run_id: id,
+        result: failed.length ? "failed_jobs_found" : "no_failed_jobs_found",
+        jobs_inspected: jobs.length,
+        jobs_list_truncated: res.total_count > jobs.length,
+        failed_jobs_omitted: Math.max(0, failed.length - summaries.length),
+        jobs: summaries,
+      };
+    },
+  },
+  {
     name: "get_job_logs",
-    description: "Get plain-text logs for a workflow job, or for failed jobs in a workflow run.",
+    description: "Get plain-text logs for a workflow job, or for failed jobs in a workflow run. Start with get_ci_failure_summary for a concise diagnosis.",
     inputSchema: {
       type: "object",
       properties: {

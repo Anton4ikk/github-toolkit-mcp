@@ -1,6 +1,6 @@
-# Tool Reference (85 Tools)
+# Tool Reference (86 Tools)
 
-All 85 tools are exposed identically across local `stdio`, Cloudflare Workers, and the Linux VPS Node.js HTTP server.
+All 86 tools are exposed identically across local `stdio`, Cloudflare Workers, and the Linux VPS Node.js HTTP server.
 
 ## Built-in safety defaults
 
@@ -88,7 +88,7 @@ Both commit tools need [additional token permission](configuration.md#github-tok
 
 ---
 
-## Actions and statuses (12)
+## Actions and statuses (13)
 
 | Tool | Access | Description |
 | --- | --- | --- |
@@ -103,6 +103,7 @@ Both commit tools need [additional token permission](configuration.md#github-tok
 | `get_workflow_run` | read | Get details of a workflow run. |
 | `list_workflow_run_jobs` | read | List jobs for a workflow run. |
 | `get_job` | read | Get details of a workflow job. |
+| `get_ci_failure_summary` | read | Start here for a CI failure: failed step, job link, and a short error excerpt. Takes `run_id` or `job_id`. |
 | `get_job_logs` | read | Get plain-text logs for a workflow job, or for failed jobs in a workflow run. |
 
 ---
