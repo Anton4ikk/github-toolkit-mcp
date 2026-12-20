@@ -5,14 +5,24 @@ const sha1 = (buf) => crypto.createHash("sha1").update(buf).digest("hex");
 const blobSha = (buf) => sha1(Buffer.concat([Buffer.from("blob " + buf.length + "\0"), buf]));
 
 export function createMockGitHub({ token = "test-token", login = "Anton4ikk" } = {}) {
-  const state = { repos: new Map(), requests: [], unauthorized: 0, conflictOnRef: null, denyWorkflowWrites: false };
+  const state = {
+    repos: new Map(),
+    installations: new Map(),
+    requests: [],
+    unauthorized: 0,
+    conflictOnRef: null,
+    denyWorkflowWrites: false,
+    denyWorkflowToggle: false,
+    denyInstallationRepoWrite: false,
+  };
   let counter = 0;
   const newSha = () => sha1(Buffer.from("obj" + ++counter + Math.random()));
 
   function addRepo(owner, name, { files = {}, isPrivate = false, defaultBranch = "main", branches } = {}) {
     const repo = {
       owner, name, private: isPrivate, description: null, default_branch: defaultBranch,
-      blobs: new Map(), trees: new Map(), commits: new Map(), refs: new Map(), pulls: new Map(), issues: new Map(), nextNumber: 1,
+      blobs: new Map(), trees: new Map(), commits: new Map(), refs: new Map(), pulls: new Map(), issues: new Map(),
+      checkSuites: new Map(), workflows: new Map(), nextNumber: 1,
     };
     const names = branches === undefined ? (Object.keys(files).length ? [defaultBranch] : []) : branches;
     if (names.length) {
@@ -89,6 +99,41 @@ export function createMockGitHub({ token = "test-token", login = "Anton4ikk" } =
     if (p === "/user/repos" && req.method === "GET") {
       return send(res, 200, [...state.repos.values()].filter((r) => r.owner === login).map(repoJson));
     }
+    if (p === "/user/installations" && req.method === "GET") {
+      const installations = [...state.installations.values()].map(({ repositories, ...inst }) => inst);
+      return send(res, 200, { total_count: installations.length, installations });
+    }
+    if (parts[0] === "user" && parts[1] === "installations" && parts.length >= 4 && parts[3] === "repositories") {
+      const iid = Number(parts[2]);
+      const inst = state.installations.get(iid);
+      if (!inst) return send(res, 404, { message: "Not Found" });
+      if (parts.length === 4 && req.method === "GET") {
+        const repositories = [...inst.repositories.values()];
+        return send(res, 200, { total_count: repositories.length, repository_selection: inst.repository_selection, repositories });
+      }
+      if (parts.length === 5 && (req.method === "PUT" || req.method === "DELETE")) {
+        if (state.denyInstallationRepoWrite) {
+          return send(res, 403, { message: "Resource not accessible by personal access token" });
+        }
+        const rid = Number(parts[4]);
+        if (inst.repository_selection !== "selected") {
+          return send(res, 422, { message: "Cannot modify repositories for an installation with repository_selection 'all'" });
+        }
+        if (req.method === "DELETE") {
+          if (!inst.repositories.has(rid)) return send(res, 404, { message: "Not Found" });
+          if (inst.repositories.size <= 1) {
+            return send(res, 422, { message: "Cannot remove the last repository from an installation" });
+          }
+          inst.repositories.delete(rid);
+          return send(res, 204);
+        }
+        if (req.method === "PUT") {
+          inst.repositories.set(rid, { id: rid, full_name: login + "/repo-" + rid });
+          return send(res, 204);
+        }
+      }
+    }
+
     if (p === "/user/repos" && req.method === "POST") {
       if (state.repos.has(login + "/" + body.name)) {
         return send(res, 422, { message: "Repository creation failed.", errors: [{ message: "name already exists on this account" }] });
@@ -278,6 +323,27 @@ export function createMockGitHub({ token = "test-token", login = "Anton4ikk" } =
             return send(res, 201, c);
           }
         }
+      }
+
+      if (rest[0] === "commits" && rest.length === 3 && rest[2] === "check-suites" && req.method === "GET") {
+        const ref = rest[1];
+        let suites = repo.checkSuites.get(ref) || [];
+        const appId = url.searchParams.get("app_id");
+        const checkName = url.searchParams.get("check_name");
+        if (appId) suites = suites.filter((s) => String(s.app?.id) === appId);
+        if (checkName) suites = suites.filter((s) => s.check_name === checkName);
+        return send(res, 200, { total_count: suites.length, check_suites: suites });
+      }
+
+      if (rest[0] === "actions" && rest[1] === "workflows" && rest.length === 4 && req.method === "PUT" && (rest[3] === "disable" || rest[3] === "enable")) {
+        if (state.denyWorkflowToggle) {
+          return send(res, 403, { message: "Resource not accessible by personal access token" });
+        }
+        const wfId = rest[2];
+        const wf = repo.workflows.get(wfId);
+        if (!wf) return send(res, 404, { message: "Not Found" });
+        wf.state = rest[3] === "disable" ? "disabled_manually" : "active";
+        return send(res, 204);
       }
 
       if (rest[0] === "git") {

@@ -96,7 +96,7 @@ test("ping", async () => {
 test("tools/list exposes the full toolkit without repository deletion or force push", async () => {
   const res = await request("tools/list");
   const names = res.result.tools.map((t) => t.name);
-  assert.equal(names.length, 78);
+  assert.equal(names.length, 85);
   for (const expected of [
     "get_me",
     "create_branch",
@@ -117,6 +117,13 @@ test("tools/list exposes the full toolkit without repository deletion or force p
     "add_issue_comment",
     "search_repositories",
     "search_pull_requests",
+    "list_check_suites_for_ref",
+    "disable_workflow",
+    "enable_workflow",
+    "list_user_installations",
+    "list_installation_repositories",
+    "add_repository_to_installation",
+    "remove_repository_from_installation",
   ]) {
     assert.ok(names.includes(expected), "missing tool " + expected);
   }
@@ -494,4 +501,135 @@ test("unrelated 409 errors on the branch lookup are not swallowed", async () => 
     mock.state.conflictOnRef = null;
   }
   assert.equal(mock.filesOn("Anton4ikk", "antonbazhenov", "main")["z.txt"], undefined);
+});
+
+test("list_check_suites_for_ref lists queued suites with zero check runs and supports filters", async () => {
+  const repo = mock.repo("Anton4ikk", "antonbazhenov");
+  const sha = "64ae401a51d5b8e49126c0a44f95c2866e9f1c8c";
+  repo.checkSuites.set(sha, [
+    { id: 136587907344, status: "queued", conclusion: null, app: { id: 13473, slug: "netlify" }, check_name: "netlify" },
+    { id: 136587907639, status: "queued", conclusion: null, app: { id: 89000, slug: "cursor" }, check_name: "cursor" },
+  ]);
+
+  const all = await call("list_check_suites_for_ref", { repo: "antonbazhenov", ref: sha });
+  assert.equal(all.isError, false, all.text);
+  assert.equal(all.value.total_count, 2);
+  assert.deepEqual(all.value.check_suites.map((s) => s.id), [136587907344, 136587907639]);
+
+  const byApp = await call("list_check_suites_for_ref", { repo: "antonbazhenov", ref: sha, app_id: 13473 });
+  assert.equal(byApp.isError, false, byApp.text);
+  assert.equal(byApp.value.total_count, 1);
+  assert.equal(byApp.value.check_suites[0].app.slug, "netlify");
+});
+
+test("disable_workflow and enable_workflow toggle workflow state, enforce owner scope, and explain 403", async () => {
+  const repo = mock.repo("Anton4ikk", "antonbazhenov");
+  repo.workflows.set("ci.yml", { id: 101, name: "CI", path: ".github/workflows/ci.yml", state: "active" });
+
+  const dis = await call("disable_workflow", { repo: "antonbazhenov", workflow_id: "ci.yml" });
+  assert.equal(dis.isError, false, dis.text);
+  assert.equal(dis.value.disabled, true);
+  assert.equal(repo.workflows.get("ci.yml").state, "disabled_manually");
+
+  const en = await call("enable_workflow", { repo: "antonbazhenov", workflow_id: "ci.yml" });
+  assert.equal(en.isError, false, en.text);
+  assert.equal(en.value.enabled, true);
+  assert.equal(repo.workflows.get("ci.yml").state, "active");
+
+  const other = await call("disable_workflow", { owner: "someone-else", repo: "theirs", workflow_id: "ci.yml" });
+  assert.equal(other.isError, true);
+  assert.match(other.text, /only writes to repositories owned by Anton4ikk/);
+
+  mock.state.denyWorkflowToggle = true;
+  try {
+    const denied = await call("disable_workflow", { repo: "antonbazhenov", workflow_id: "ci.yml" });
+    assert.equal(denied.isError, true);
+    assert.match(denied.text, /403/);
+    assert.match(denied.text, /Actions \(Read and write\)/);
+  } finally {
+    mock.state.denyWorkflowToggle = false;
+  }
+});
+
+test("GitHub App installation tools list, add, remove with confirm: true, and handle 422 and 403", async () => {
+  mock.state.installations.set(501, {
+    id: 501,
+    app_slug: "netlify",
+    repository_selection: "selected",
+    repositories: new Map([
+      [1001, { id: 1001, full_name: "Anton4ikk/tictac_4x4_react" }],
+      [1002, { id: 1002, full_name: "Anton4ikk/antonbazhenov" }],
+    ]),
+  });
+  mock.state.installations.set(502, {
+    id: 502,
+    app_slug: "cursor",
+    repository_selection: "all",
+    repositories: new Map([
+      [1001, { id: 1001, full_name: "Anton4ikk/tictac_4x4_react" }],
+    ]),
+  });
+
+  const list = await call("list_user_installations", {});
+  assert.equal(list.isError, false, list.text);
+  assert.equal(list.value.total_count, 2);
+
+  const repos = await call("list_installation_repositories", { installation_id: 501 });
+  assert.equal(repos.isError, false, repos.text);
+  assert.equal(repos.value.total_count, 2);
+
+  const noConfirm = await call("remove_repository_from_installation", {
+    installation_id: 501,
+    repository_id: 1001,
+    confirm: false,
+  });
+  assert.equal(noConfirm.isError, true);
+  assert.match(noConfirm.text, /confirm: true/);
+
+  const removed = await call("remove_repository_from_installation", {
+    installation_id: 501,
+    repository_id: 1001,
+    confirm: true,
+  });
+  assert.equal(removed.isError, false, removed.text);
+  assert.equal(removed.value.removed, true);
+  assert.equal(mock.state.installations.get(501).repositories.size, 1);
+
+  const lastRepo = await call("remove_repository_from_installation", {
+    installation_id: 501,
+    repository_id: 1002,
+    confirm: true,
+  });
+  assert.equal(lastRepo.isError, true);
+  assert.match(lastRepo.text, /422/);
+
+  const allSelection = await call("remove_repository_from_installation", {
+    installation_id: 502,
+    repository_id: 1001,
+    confirm: true,
+  });
+  assert.equal(allSelection.isError, true);
+  assert.match(allSelection.text, /422/);
+
+  const added = await call("add_repository_to_installation", {
+    installation_id: 501,
+    repository_id: 1001,
+  });
+  assert.equal(added.isError, false, added.text);
+  assert.equal(added.value.added, true);
+  assert.equal(mock.state.installations.get(501).repositories.has(1001), true);
+
+  mock.state.denyInstallationRepoWrite = true;
+  try {
+    const denied = await call("remove_repository_from_installation", {
+      installation_id: 501,
+      repository_id: 1001,
+      confirm: true,
+    });
+    assert.equal(denied.isError, true);
+    assert.match(denied.text, /403/);
+    assert.match(denied.text, /GitHub App installation repository access/);
+  } finally {
+    mock.state.denyInstallationRepoWrite = false;
+  }
 });

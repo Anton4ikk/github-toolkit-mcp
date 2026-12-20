@@ -1,6 +1,7 @@
 import {
   InputError,
   READ,
+  WRITE,
   OWNER_PROP,
   REPO_PROP,
   PAGE_PROPS,
@@ -69,6 +70,37 @@ export const actionTools = [
     },
   },
   {
+    name: "list_check_suites_for_ref",
+    description: "List check suites for a git ref (branch, tag, or commit SHA), including queued suites that have no check runs yet.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        owner: OWNER_PROP,
+        repo: REPO_PROP,
+        ref: { type: "string", description: "Branch name, tag, or commit SHA" },
+        app_id: { type: "integer", minimum: 1, description: "Filter check suites by GitHub App ID" },
+        check_name: { type: "string", description: "Filter check suites by check name" },
+        ...PAGE_PROPS,
+      },
+      required: ["repo", "ref"],
+      additionalProperties: false,
+    },
+    annotations: READ,
+    async run(client, args) {
+      const { root } = await resolveRepo(client, args, { write: false });
+      const ref = checkNonEmpty(args.ref, "ref");
+      const appId = args.app_id !== undefined ? checkInt(args.app_id, "app_id") : undefined;
+      return client.request("GET", root + "/commits/" + encodeSegments(ref) + "/check-suites", {
+        query: {
+          app_id: appId,
+          check_name: args.check_name,
+          per_page: args.per_page || 30,
+          page: args.page,
+        },
+      });
+    },
+  },
+  {
     name: "list_workflows",
     description: "List GitHub Actions workflows in a repository.",
     inputSchema: {
@@ -104,6 +136,50 @@ export const actionTools = [
       const id = String(args.workflow_id ?? "").trim();
       if (!id) throw new InputError("workflow_id is required");
       return client.request("GET", root + "/actions/workflows/" + encodeURIComponent(id));
+    },
+  },
+  {
+    name: "disable_workflow",
+    description: "Disable a GitHub Actions workflow by ID or filename so it no longer runs automatically.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        owner: OWNER_PROP,
+        repo: REPO_PROP,
+        workflow_id: { type: ["integer", "string"], description: "Workflow ID or file name (for example ci.yml)" },
+      },
+      required: ["repo", "workflow_id"],
+      additionalProperties: false,
+    },
+    annotations: WRITE,
+    async run(client, args) {
+      const { owner, repo, root } = await resolveRepo(client, args, { write: true });
+      const id = String(args.workflow_id ?? "").trim();
+      if (!id) throw new InputError("workflow_id is required");
+      await client.request("PUT", root + "/actions/workflows/" + encodeURIComponent(id) + "/disable");
+      return { disabled: true, owner, repo, workflow_id: id };
+    },
+  },
+  {
+    name: "enable_workflow",
+    description: "Enable a disabled GitHub Actions workflow by ID or filename.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        owner: OWNER_PROP,
+        repo: REPO_PROP,
+        workflow_id: { type: ["integer", "string"], description: "Workflow ID or file name (for example ci.yml)" },
+      },
+      required: ["repo", "workflow_id"],
+      additionalProperties: false,
+    },
+    annotations: WRITE,
+    async run(client, args) {
+      const { owner, repo, root } = await resolveRepo(client, args, { write: true });
+      const id = String(args.workflow_id ?? "").trim();
+      if (!id) throw new InputError("workflow_id is required");
+      await client.request("PUT", root + "/actions/workflows/" + encodeURIComponent(id) + "/enable");
+      return { enabled: true, owner, repo, workflow_id: id };
     },
   },
   {

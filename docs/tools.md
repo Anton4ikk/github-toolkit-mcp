@@ -1,12 +1,12 @@
-# Tool Reference (78 Tools)
+# Tool Reference (85 Tools)
 
-All 78 tools are exposed identically across local `stdio`, Cloudflare Workers, and the Linux VPS Node.js HTTP server.
+All 85 tools are exposed identically across local `stdio`, Cloudflare Workers, and the Linux VPS Node.js HTTP server.
 
 ## Built-in safety defaults
 
 * **Reads** work on any public or private repository your `GITHUB_TOKEN` can access.
 * **Writes** are restricted to repositories owned by the authenticated GitHub account.
-* **`merge_pull_request`** requires `confirm: true`.
+* **`merge_pull_request`** and **`remove_repository_from_installation`** require `confirm: true`.
 * **No destructive footguns:** there are no tools to delete repositories or force push.
 
 ---
@@ -88,19 +88,33 @@ Both commit tools need [additional token permission](configuration.md#github-tok
 
 ---
 
-## Actions and statuses (9)
+## Actions and statuses (12)
 
 | Tool | Access | Description |
 | --- | --- | --- |
 | `get_commit_combined_status` | read | Get the combined commit status for a ref (branch, tag, or SHA). |
 | `list_check_runs_for_ref` | read | List check runs for a git ref. |
+| `list_check_suites_for_ref` | read | List check suites for a git ref (branch, tag, or commit SHA), including queued suites that have no check runs yet. |
 | `list_workflows` | read | List GitHub Actions workflows in a repository. |
 | `get_workflow` | read | Get a workflow by ID or filename. |
+| `disable_workflow` | write | Disable a GitHub Actions workflow by ID or filename so it no longer runs automatically. |
+| `enable_workflow` | write | Enable a disabled GitHub Actions workflow by ID or filename. |
 | `list_workflow_runs` | read | List workflow runs for a repository or for a specific workflow. |
 | `get_workflow_run` | read | Get details of a workflow run. |
 | `list_workflow_run_jobs` | read | List jobs for a workflow run. |
 | `get_job` | read | Get details of a workflow job. |
 | `get_job_logs` | read | Get plain-text logs for a workflow job, or for failed jobs in a workflow run. |
+
+---
+
+## GitHub Apps and installations (4)
+
+| Tool | Access | Description |
+| --- | --- | --- |
+| `list_user_installations` | read | List GitHub App installations accessible to the authenticated user. |
+| `list_installation_repositories` | read | List repositories accessible to a GitHub App installation. |
+| `add_repository_to_installation` | write | Add a single repository to a GitHub App installation whose `repository_selection` is `selected`. |
+| `remove_repository_from_installation` | write | Remove a single repository from a GitHub App installation whose `repository_selection` is `selected`. Requires `confirm: true`. Fails with 422 if the app has access to all repositories or if this is its last selected repository. |
 
 ---
 
