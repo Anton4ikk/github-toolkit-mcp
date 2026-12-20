@@ -20,7 +20,7 @@ function score(line) {
   if (/^(?:##\[error\]\s*|::error(?: [^:]*)?::\s*)?Process completed with exit code\b/i.test(line)) return 1;
   if (/^##\[error\]|^::error(?: [^:]*)?::/i.test(line)) return 4;
   if (/\b(?:AssertionError|TypeError|ReferenceError|SyntaxError|TimeoutError|Error|fatal|panic):|\bELIFECYCLE\b/i.test(line) ||
-      /^(?:FAIL\b|not ok\b|✖|×)|\b(?:timed out|timeout exceeded)\b/i.test(line)) return 3;
+      /^(?:FAIL(?:\s|:|$)|not ok\b|[✖✘×])|\b(?:timed out|timeout exceeded)\b/i.test(line)) return 3;
   return 0;
 }
 

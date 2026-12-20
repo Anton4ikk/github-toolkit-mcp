@@ -103,3 +103,21 @@ test("MCP does not fetch logs for successful jobs or hide permission errors", as
   });
   assert.equal(await denied.call({ job_id: 1 }), "Forbidden");
 });
+
+test("compactLog distinguishes cache input keys from Lighthouse and test failures", () => {
+  const log = [
+    "fail-on-cache-miss: false",
+    ...Array(35).fill("unrelated build output"),
+    "\x1b[31m✘\x1b[0m largest-contentful-paint failure for maxNumericValue assertion",
+    "expected: <=2000",
+    "found: 2240.01",
+    "##[error]Process completed with exit code 1.",
+    "Post job cleanup.",
+  ].join("\n");
+  const result = compactLog(log);
+  assert.match(result.excerpt, /largest-contentful-paint/);
+  assert.match(result.excerpt, /expected: <=2000\nfound: 2240\.01/);
+  assert.doesNotMatch(result.excerpt, /fail-on-cache-miss/);
+  assert.equal(compactLog("fail-on-cache-miss: false").log_status, "tail_only");
+  assert.equal(compactLog("FAIL tests\/scheduler.test.js").log_status, "diagnostic");
+});
