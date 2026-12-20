@@ -24,7 +24,9 @@ A **fine-grained personal access token** is recommended so you can scope access 
 | **Pull requests** | Read and write | Reading, creating, updating, reviewing, and merging PRs |
 | **Issues** | Read and write | Reading, creating, updating, commenting on issues, labels, and sub-issues |
 | **Discussions** | Read and write | Reading and participating in GraphQL Discussions |
-| **Actions** | Read | Listing workflows, runs, jobs, check runs, and downloading job logs |
+| **Actions** | Read (or Read and write) | Listing workflows, runs, jobs, and downloading job logs; grant **Read and write** to use `disable_workflow` and `enable_workflow` |
+| **Checks** | Read | Listing check runs (`list_check_runs_for_ref`) and check suites (`list_check_suites_for_ref`) |
+| **GitHub App installation repository access** | Read and write (optional) | Listing user installations/repositories and adding or removing a repository from a `selected`-repo GitHub App installation (classic PATs use the `repo` scope) |
 | **Workflows** | Read and write (optional) | Creating or updating files under `.github/workflows/` with `create_or_update_file` or `push_files`; grant alongside **Contents: Read and write** only on repositories that need workflow edits |
 | **Metadata** | Read | Automatically included by GitHub on fine-grained tokens |
 
@@ -50,7 +52,7 @@ Read-only usage: if you only want read access, grant **Read-only** permissions o
 ### Tool-level safety guardrails
 
 * **Owner-scoped writes:** Every write tool checks the authenticated user login from GitHub (`get_me`) and refuses to modify repositories owned by any other user or organization.
-* **Explicit merge confirmation:** `merge_pull_request` rejects requests unless `confirm: true` is passed.
+* **Explicit confirmation for destructive actions:** `merge_pull_request` and `remove_repository_from_installation` reject requests unless `confirm: true` is passed.
 * **No destructive repository tools:** There are no tools to delete repositories, delete branches, or force push.
 * **Input validation:** File paths reject traversal segments (`..`) and invalid branch refs before calling GitHub.
 * **No secret echoing:** Error messages and logs never print `GITHUB_TOKEN` or `MCP_ACCESS_TOKEN`.

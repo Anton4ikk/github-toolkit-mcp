@@ -2,6 +2,7 @@ import { repoTools } from "./repos.js";
 import { pullTools } from "./pulls.js";
 import { issueTools } from "./issues.js";
 import { actionTools } from "./actions.js";
+import { appTools } from "./apps.js";
 import { discussionTools } from "./discussions.js";
 import { searchTools } from "./search.js";
 
@@ -10,6 +11,7 @@ export const tools = [
   ...pullTools,
   ...issueTools,
   ...actionTools,
+  ...appTools,
   ...discussionTools,
   ...searchTools,
 ];

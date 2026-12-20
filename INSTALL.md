@@ -1,6 +1,6 @@
 # Installing GitHub Toolkit MCP
 
-GitHub Toolkit MCP supports three deployment modes. All three run the same codebase and expose the same 78 GitHub tools.
+GitHub Toolkit MCP supports three deployment modes. All three run the same codebase and expose the same 85 GitHub tools.
 
 | Mode | Best for | Guide |
 | --- | --- | --- |
@@ -17,5 +17,5 @@ GitHub Toolkit MCP supports three deployment modes. All three run the same codeb
 ## Related documentation
 
 * [Configuration and security](docs/configuration.md)
-* [Full 78-tool reference](docs/tools.md)
+* [Full 85-tool reference](docs/tools.md)
 * [Project overview](README.md)

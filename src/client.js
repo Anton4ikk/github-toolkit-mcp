@@ -35,6 +35,14 @@ function writesWorkflow(method, path, body) {
     Array.isArray(body?.tree) && body.tree.some((entry) => entry.path?.startsWith(".github/workflows/"));
 }
 
+function togglesWorkflow(method, path) {
+  return method === "PUT" && /^\/repos\/[^/]+\/[^/]+\/actions\/workflows\/[^/]+\/(disable|enable)$/.test(path);
+}
+
+function modifiesInstallationRepo(method, path) {
+  return (method === "PUT" || method === "DELETE") && /^\/user\/installations\/\d+\/repositories\/\d+$/.test(path);
+}
+
 export function createClient(env = globalThis.process?.env || {}) {
   const base = resolveApiBase(env);
   let cachedLogin = null;
@@ -97,6 +105,10 @@ export function createClient(env = globalThis.process?.env || {}) {
       if (res.status === 403 && res.headers.get("x-ratelimit-remaining") === "0") hint = " The API rate limit is exhausted.";
       else if (res.status === 403 && writesWorkflow(method, path, body)) {
         hint = " For writes to .github/workflows/, check GITHUB_TOKEN: a fine-grained PAT needs Contents and Workflows (both Read and write); a classic PAT needs the workflow scope in addition to repository access.";
+      } else if (res.status === 403 && togglesWorkflow(method, path)) {
+        hint = " For enabling or disabling Actions workflows, check GITHUB_TOKEN: a fine-grained PAT needs Actions (Read and write); a classic PAT needs the repo scope.";
+      } else if (res.status === 403 && modifiesInstallationRepo(method, path)) {
+        hint = " For changing GitHub App installation repository access, check GITHUB_TOKEN: a fine-grained PAT needs 'GitHub App installation repository access' (Read and write); a classic PAT needs the repo scope.";
       } else if (res.status === 403) hint = " The token may lack the required permission for this repository.";
       throw new GitHubError("GitHub API " + method + " " + path + " failed with " + res.status + ": " + msg + extra + "." + hint, res.status, data);
     }

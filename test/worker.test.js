@@ -164,7 +164,7 @@ test("worker returns 202 with empty body for notifications", async () => {
   assert.equal(await res.text(), "");
 });
 
-test("worker returns all 78 tools from tools/list", async () => {
+test("worker returns all 85 tools from tools/list", async () => {
   const res = await worker.fetch(
     makeRequest("/mcp", {
       body: { jsonrpc: "2.0", id: 3, method: "tools/list" },
@@ -173,7 +173,7 @@ test("worker returns all 78 tools from tools/list", async () => {
   );
   assert.equal(res.status, 200);
   const body = await res.json();
-  assert.equal(body.result.tools.length, 78);
+  assert.equal(body.result.tools.length, 85);
 });
 
 test("worker executes tool calls against mock GitHub API and enforces write restrictions", async () => {
