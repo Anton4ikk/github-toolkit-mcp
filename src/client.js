@@ -39,6 +39,10 @@ function togglesWorkflow(method, path) {
   return method === "PUT" && /^\/repos\/[^/]+\/[^/]+\/actions\/workflows\/[^/]+\/(disable|enable)$/.test(path);
 }
 
+function rerunsWorkflow(method, path) {
+  return method === "POST" && /^\/repos\/[^/]+\/[^/]+\/actions\/runs\/\d+\/rerun-failed-jobs$/.test(path);
+}
+
 function modifiesInstallationRepo(method, path) {
   return (method === "PUT" || method === "DELETE") && /^\/user\/installations\/\d+\/repositories\/\d+$/.test(path);
 }
@@ -107,6 +111,8 @@ export function createClient(env = globalThis.process?.env || {}) {
         hint = " For writes to .github/workflows/, check GITHUB_TOKEN: a fine-grained PAT needs Contents and Workflows (both Read and write); a classic PAT needs the workflow scope in addition to repository access.";
       } else if (res.status === 403 && togglesWorkflow(method, path)) {
         hint = " For enabling or disabling Actions workflows, check GITHUB_TOKEN: a fine-grained PAT needs Actions (Read and write); a classic PAT needs the repo scope.";
+      } else if (res.status === 403 && rerunsWorkflow(method, path)) {
+        hint = " For re-running failed jobs, check GITHUB_TOKEN: a fine-grained PAT needs Actions (Read and write); a classic PAT needs the repo scope.";
       } else if (res.status === 403 && modifiesInstallationRepo(method, path)) {
         hint = " For changing GitHub App installation repository access, check GITHUB_TOKEN: a fine-grained PAT needs 'GitHub App installation repository access' (Read and write); a classic PAT needs the repo scope.";
       } else if (res.status === 403) hint = " The token may lack the required permission for this repository.";

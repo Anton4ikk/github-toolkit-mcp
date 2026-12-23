@@ -13,6 +13,7 @@ export function createMockGitHub({ token = "test-token", login = "Anton4ikk" } =
     conflictOnRef: null,
     denyWorkflowWrites: false,
     denyWorkflowToggle: false,
+    denyRerun: false,
     denyInstallationRepoWrite: false,
   };
   let counter = 0;
@@ -22,7 +23,7 @@ export function createMockGitHub({ token = "test-token", login = "Anton4ikk" } =
     const repo = {
       owner, name, private: isPrivate, description: null, default_branch: defaultBranch,
       blobs: new Map(), trees: new Map(), commits: new Map(), refs: new Map(), pulls: new Map(), issues: new Map(),
-      checkSuites: new Map(), workflows: new Map(), nextNumber: 1,
+      checkSuites: new Map(), workflows: new Map(), runs: new Map(), nextNumber: 1,
     };
     const names = branches === undefined ? (Object.keys(files).length ? [defaultBranch] : []) : branches;
     if (names.length) {
@@ -333,6 +334,19 @@ export function createMockGitHub({ token = "test-token", login = "Anton4ikk" } =
         if (appId) suites = suites.filter((s) => String(s.app?.id) === appId);
         if (checkName) suites = suites.filter((s) => s.check_name === checkName);
         return send(res, 200, { total_count: suites.length, check_suites: suites });
+      }
+
+      if (rest[0] === "actions" && rest[1] === "runs" && rest.length === 3 && req.method === "GET") {
+        const run = repo.runs.get(rest[2]);
+        return run ? send(res, 200, run) : send(res, 404, { message: "Not Found" });
+      }
+
+      if (rest[0] === "actions" && rest[1] === "runs" && rest.length === 4 && rest[3] === "rerun-failed-jobs" && req.method === "POST") {
+        if (state.denyRerun) return send(res, 403, { message: "Resource not accessible by personal access token" });
+        const run = repo.runs.get(rest[2]);
+        if (!run) return send(res, 404, { message: "Not Found" });
+        run.reruns = [...(run.reruns || []), body || {}];
+        return send(res, 201, {});
       }
 
       if (rest[0] === "actions" && rest[1] === "workflows" && rest.length === 4 && req.method === "PUT" && (rest[3] === "disable" || rest[3] === "enable")) {

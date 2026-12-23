@@ -15,6 +15,9 @@ import {
 } from "../client.js";
 import { compactJob, compactLog, failedJob } from "./ci-failure.js";
 
+// Conclusions GitHub accepts a failed-jobs re-run for.
+const RERUNNABLE = new Set(["failure", "timed_out", "cancelled", "startup_failure", "action_required"]);
+
 export const actionTools = [
   {
     name: "get_commit_combined_status",
@@ -331,6 +334,50 @@ export const actionTools = [
         jobs_list_truncated: res.total_count > jobs.length,
         failed_jobs_omitted: Math.max(0, failed.length - summaries.length),
         jobs: summaries,
+      };
+    },
+  },
+  {
+    name: "rerun_failed_jobs",
+    description: "Re-run only the failed jobs of a completed GitHub Actions workflow run (and the jobs that depend on them) as a new attempt of the same run. Refuses a run that is still in progress or that has no failures. Use get_ci_failure_summary first to see what failed.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        owner: OWNER_PROP,
+        repo: REPO_PROP,
+        run_id: { type: "integer", minimum: 1, description: "Workflow run ID" },
+        enable_debug_logging: { type: "boolean", description: "Turn on runner and step debug logging for the new attempt" },
+      },
+      required: ["repo", "run_id"],
+      additionalProperties: false,
+    },
+    annotations: WRITE,
+    async run(client, args) {
+      const { owner, repo, root } = await resolveRepo(client, args, { write: true });
+      const id = checkInt(args.run_id, "run_id");
+      if (args.enable_debug_logging !== undefined && typeof args.enable_debug_logging !== "boolean") {
+        throw new InputError("enable_debug_logging must be a boolean");
+      }
+      const run = await client.request("GET", root + "/actions/runs/" + id);
+      if (run.status !== "completed") {
+        throw new InputError("Run " + id + " is still " + run.status + "; wait for it to finish before re-running failed jobs");
+      }
+      if (!RERUNNABLE.has(run.conclusion)) {
+        throw new InputError("Run " + id + " finished with conclusion " + run.conclusion + "; there are no failed jobs to re-run");
+      }
+      await client.request("POST", root + "/actions/runs/" + id + "/rerun-failed-jobs", {
+        body: args.enable_debug_logging ? { enable_debug_logging: true } : {},
+      });
+      return {
+        rerun_requested: true,
+        owner,
+        repo,
+        run_id: id,
+        workflow: run.name ?? null,
+        previous_attempt: run.run_attempt ?? null,
+        previous_conclusion: run.conclusion,
+        debug_logging: args.enable_debug_logging === true,
+        html_url: run.html_url ?? null,
       };
     },
   },
