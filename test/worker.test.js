@@ -173,7 +173,7 @@ test("worker returns all 86 tools from tools/list", async () => {
   );
   assert.equal(res.status, 200);
   const body = await res.json();
-  assert.equal(body.result.tools.length, 86);
+  assert.equal(body.result.tools.length, 87);
 });
 
 test("worker executes tool calls against mock GitHub API and enforces write restrictions", async () => {

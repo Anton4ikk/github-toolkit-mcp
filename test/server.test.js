@@ -96,7 +96,7 @@ test("ping", async () => {
 test("tools/list exposes the full toolkit without repository deletion or force push", async () => {
   const res = await request("tools/list");
   const names = res.result.tools.map((t) => t.name);
-  assert.equal(names.length, 86);
+  assert.equal(names.length, 87);
   for (const expected of [
     "get_me",
     "get_ci_failure_summary",
@@ -121,6 +121,7 @@ test("tools/list exposes the full toolkit without repository deletion or force p
     "list_check_suites_for_ref",
     "disable_workflow",
     "enable_workflow",
+    "rerun_failed_jobs",
     "list_user_installations",
     "list_installation_repositories",
     "add_repository_to_installation",
@@ -549,6 +550,63 @@ test("disable_workflow and enable_workflow toggle workflow state, enforce owner 
     assert.match(denied.text, /Actions \(Read and write\)/);
   } finally {
     mock.state.denyWorkflowToggle = false;
+  }
+});
+
+test("rerun_failed_jobs re-runs a failed completed run and refuses runs with nothing to re-run", async () => {
+  const repo = mock.repo("Anton4ikk", "antonbazhenov");
+  const run = (id, status, conclusion) =>
+    repo.runs.set(String(id), { id, name: "CI", status, conclusion, run_attempt: 1, html_url: "https://github.com/Anton4ikk/antonbazhenov/actions/runs/" + id });
+  run(9001, "completed", "failure");
+  run(9002, "in_progress", null);
+  run(9003, "completed", "success");
+  run(9004, "completed", "cancelled");
+
+  const ok = await call("rerun_failed_jobs", { repo: "antonbazhenov", run_id: 9001 });
+  assert.equal(ok.isError, false, ok.text);
+  assert.deepEqual(ok.value, {
+    rerun_requested: true,
+    owner: "Anton4ikk",
+    repo: "antonbazhenov",
+    run_id: 9001,
+    workflow: "CI",
+    previous_attempt: 1,
+    previous_conclusion: "failure",
+    debug_logging: false,
+    html_url: "https://github.com/Anton4ikk/antonbazhenov/actions/runs/9001",
+  });
+  assert.deepEqual(repo.runs.get("9001").reruns, [{}]);
+
+  const debug = await call("rerun_failed_jobs", { repo: "antonbazhenov", run_id: 9004, enable_debug_logging: true });
+  assert.equal(debug.isError, false, debug.text);
+  assert.equal(debug.value.debug_logging, true);
+  assert.deepEqual(repo.runs.get("9004").reruns, [{ enable_debug_logging: true }]);
+
+  const running = await call("rerun_failed_jobs", { repo: "antonbazhenov", run_id: 9002 });
+  assert.equal(running.isError, true);
+  assert.match(running.text, /still in_progress/);
+  const green = await call("rerun_failed_jobs", { repo: "antonbazhenov", run_id: 9003 });
+  assert.equal(green.isError, true);
+  assert.match(green.text, /conclusion success; there are no failed jobs/);
+  assert.equal(repo.runs.get("9002").reruns, undefined);
+  assert.equal(repo.runs.get("9003").reruns, undefined);
+
+  const missing = await call("rerun_failed_jobs", { repo: "antonbazhenov", run_id: 9999 });
+  assert.equal(missing.isError, true);
+  assert.match(missing.text, /404/);
+
+  const other = await call("rerun_failed_jobs", { owner: "someone-else", repo: "theirs", run_id: 9001 });
+  assert.equal(other.isError, true);
+  assert.match(other.text, /only writes to repositories owned by Anton4ikk/);
+
+  mock.state.denyRerun = true;
+  try {
+    const denied = await call("rerun_failed_jobs", { repo: "antonbazhenov", run_id: 9001 });
+    assert.equal(denied.isError, true);
+    assert.match(denied.text, /403/);
+    assert.match(denied.text, /re-running failed jobs.*Actions \(Read and write\)/);
+  } finally {
+    mock.state.denyRerun = false;
   }
 });
 

@@ -120,7 +120,7 @@ test("http server handles initialize, notifications, tools/list, and tool calls"
   });
   assert.equal(listRes.status, 200);
   const listBody = await listRes.json();
-  assert.equal(listBody.result.tools.length, 86);
+  assert.equal(listBody.result.tools.length, 87);
 
   const meRes = await fetch(baseUrl + "/mcp", {
     method: "POST",
