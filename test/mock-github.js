@@ -15,14 +15,19 @@ export function createMockGitHub({ token = "test-token", login = "Anton4ikk" } =
     denyWorkflowToggle: false,
     denyRerun: false,
     denyInstallationRepoWrite: false,
+    denyAdministration: false,
   };
   let counter = 0;
   const newSha = () => sha1(Buffer.from("obj" + ++counter + Math.random()));
 
   function addRepo(owner, name, { files = {}, isPrivate = false, defaultBranch = "main", branches } = {}) {
     const repo = {
+      id: 1000 + state.repos.size + 1,
+      prPolicy: { has_pull_requests: true, pull_request_creation_policy: "all", allow_auto_merge: false,
+        allow_squash_merge: true, allow_merge_commit: true, allow_rebase_merge: true, delete_branch_on_merge: false },
       owner, name, private: isPrivate, description: null, default_branch: defaultBranch,
       blobs: new Map(), trees: new Map(), commits: new Map(), refs: new Map(), pulls: new Map(), issues: new Map(),
+      rulesets: new Map(), protections: new Map(), collaborators: new Map(), invitations: new Map(),
       checkSuites: new Map(), workflows: new Map(), runs: new Map(), nextNumber: 1,
     };
     const names = branches === undefined ? (Object.keys(files).length ? [defaultBranch] : []) : branches;
@@ -67,13 +72,15 @@ export function createMockGitHub({ token = "test-token", login = "Anton4ikk" } =
 
   function repoJson(repo) {
     return {
+      ...repo.prPolicy,
+      id: repo.id,
       full_name: repo.owner + "/" + repo.name,
       private: repo.private,
       html_url: "https://github.com/" + repo.owner + "/" + repo.name,
       description: repo.description,
       default_branch: repo.default_branch,
       size: repo.refs.size ? 10 : 0,
-      owner: { login: repo.owner },
+      owner: { login: repo.owner, type: "User" },
     };
   }
 
@@ -172,7 +179,83 @@ export function createMockGitHub({ token = "test-token", login = "Anton4ikk" } =
       if (!repo) return send(res, 404, { message: "Not Found" });
       const rest = parts.slice(3);
 
-      if (rest.length === 0) return send(res, 200, repoJson(repo));
+      if (rest.length === 0) {
+        if (req.method === "PATCH") {
+          if (state.denyAdministration) return send(res, 403, { message: "Resource not accessible by personal access token" });
+          Object.assign(repo.prPolicy, body);
+        }
+        return send(res, 200, repoJson(repo));
+      }
+
+      if (["rulesets", "rules", "collaborators", "invitations"].includes(rest[0]) || rest[0] === "branches" && rest.at(-1) === "protection") {
+        if (state.denyAdministration) return send(res, 403, { message: "Resource not accessible by personal access token" });
+      }
+
+      if (rest[0] === "rulesets") {
+        if (rest.length === 1 && req.method === "GET") return send(res, 200, [...repo.rulesets.values()]);
+        if (rest.length === 1 && req.method === "POST") {
+          const id = ++counter;
+          const rule = { ...body, id, source_type: "Repository", source: owner + "/" + name };
+          repo.rulesets.set(id, rule);
+          return send(res, 201, rule);
+        }
+        const id = Number(rest[1]);
+        const before = repo.rulesets.get(id);
+        if (!before) return send(res, 404, { message: "Not Found" });
+        if (req.method === "GET") return send(res, 200, before);
+        if (req.method === "PUT") {
+          const updated = { ...before, ...body };
+          repo.rulesets.set(id, updated);
+          return send(res, 200, updated);
+        }
+        if (req.method === "DELETE") {
+          repo.rulesets.delete(id);
+          return send(res, 204);
+        }
+      }
+      if (rest[0] === "rules" && rest[1] === "branches" && req.method === "GET") {
+        const branch = rest.slice(2).join("/");
+        return send(res, 200, [...repo.rulesets.values()].filter((r) =>
+          r.enforcement === "active" && r.conditions?.ref_name?.include.includes("refs/heads/" + branch)
+        ).flatMap((r) => r.rules));
+      }
+      if (rest[0] === "branches" && rest.at(-1) === "protection") {
+        const branch = rest.slice(1, -1).join("/");
+        if (!repo.refs.has(branch)) return send(res, 404, { message: "Not Found" });
+        if (req.method === "GET") {
+          const protection = repo.protections.get(branch);
+          return protection ? send(res, 200, protection) : send(res, 404, { message: "Branch not protected" });
+        }
+        if (req.method === "PUT") {
+          repo.protections.set(branch, body);
+          return send(res, 200, body);
+        }
+      }
+      if (rest[0] === "collaborators" && rest.length > 1) {
+        const user = rest[1];
+        if (rest[2] === "permission" && req.method === "GET") {
+          const permission = user === owner ? "admin" : repo.collaborators.has(user) ? "write" : "none";
+          return send(res, 200, { permission, role_name: permission, user: { login: user } });
+        }
+        if (req.method === "PUT") {
+          if (repo.collaborators.has(user)) return send(res, 204);
+          const id = ++counter;
+          const invitation = { id, invitee: { login: user }, permissions: body.permission };
+          repo.invitations.set(id, invitation);
+          return send(res, 201, invitation);
+        }
+        if (req.method === "DELETE") {
+          repo.collaborators.delete(user);
+          return send(res, 204);
+        }
+      }
+      if (rest[0] === "invitations") {
+        if (req.method === "GET") return send(res, 200, [...repo.invitations.values()]);
+        if (req.method === "DELETE") {
+          if (!repo.invitations.delete(Number(rest[1]))) return send(res, 404, { message: "Not Found" });
+          return send(res, 204);
+        }
+      }
 
       if (rest[0] === "branches" && rest.length === 1) {
         return send(res, 200, [...repo.refs].map(([n, sha]) => ({ name: n, commit: { sha }, protected: false })));

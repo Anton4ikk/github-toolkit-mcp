@@ -1,12 +1,12 @@
-# Tool Reference (87 Tools)
+# Tool Reference (102 Tools)
 
-All 87 tools are exposed identically across local `stdio`, Cloudflare Workers, and the Linux VPS Node.js HTTP server.
+All 102 tools are exposed identically across local `stdio`, Cloudflare Workers, and the Linux VPS Node.js HTTP server.
 
 ## Built-in safety defaults
 
 * **Reads** work on any public or private repository your `GITHUB_TOKEN` can access.
 * **Writes** are restricted to repositories owned by the authenticated GitHub account.
-* **`merge_pull_request`** and **`remove_repository_from_installation`** require `confirm: true`.
+* **Merges, administration writes and App access changes** require `confirm: true`; changes to existing rules/protection and PR policy also require a fresh snapshot.
 * **No destructive footguns:** there are no tools to delete repositories or force push.
 
 ---
@@ -109,14 +109,38 @@ Both commit tools need [additional token permission](configuration.md#github-tok
 
 ---
 
+## Repository administration (15)
+
+All writes in this category require an owned personal repository and `confirm: true`. See [the setup and examples](repository-administration.md).
+
+| Tool | Access | Description |
+| --- | --- | --- |
+| `get_repository_pull_request_policy` | read | Inspect PR creation and merge settings and snapshot. |
+| `update_repository_pull_request_policy` | write | Update explicitly supplied PR creation and merge settings, using current snapshot. |
+| `list_repository_rulesets` | read | List rulesets, including inherited rulesets by default. |
+| `get_repository_ruleset` | read | Read a ruleset and its configuration snapshot. |
+| `get_branch_rules` | read | Inspect active rulesets applying to a branch. |
+| `create_repository_ruleset` | write | Create a branch or tag ruleset with explicit targets, rules, enforcement and bypass actors. |
+| `update_repository_ruleset` | write | Update supplied fields, using the current snapshot; arrays replace their previous values. |
+| `delete_ruleset` | write | Delete one owned ruleset, using the current snapshot. Prefer disabling it first. |
+| `get_branch_protection` | read | Inspect legacy branch protection and its snapshot. |
+| `replace_branch_protection` | write | Full legacy protection replacement for one branch, using the current snapshot. |
+| `get_repository_collaborator_permission` | read | Inspect one user's effective repository permissions. |
+| `invite_repository_collaborator` | write | Invite one user as a write collaborator to a personal repository. |
+| `remove_repository_collaborator` | write | Revoke one collaborator's access. Private forks may be affected. |
+| `list_repository_invitations` | read | List pending invitations. |
+| `cancel_repository_invitation` | write | Cancel one pending invitation. |
+
+---
+
 ## GitHub Apps and installations (4)
 
 | Tool | Access | Description |
 | --- | --- | --- |
 | `list_user_installations` | read | List GitHub App installations accessible to the authenticated user. |
 | `list_installation_repositories` | read | List repositories accessible to a GitHub App installation. |
-| `add_repository_to_installation` | write | Add a single repository to a GitHub App installation whose `repository_selection` is `selected`. |
-| `remove_repository_from_installation` | write | Remove a single repository from a GitHub App installation whose `repository_selection` is `selected`. Requires `confirm: true`. Fails with 422 if the app has access to all repositories or if this is its last selected repository. |
+| `add_repository_to_installation` | write | Add a single owned repository to an owned GitHub App installation whose `repository_selection` is `selected`. Requires `confirm: true`. |
+| `remove_repository_from_installation` | write | Remove a single owned repository from an owned GitHub App installation whose `repository_selection` is `selected`. Requires `confirm: true`. Fails with 422 if the app has access to all repositories or if this is its last selected repository. |
 
 ---
 

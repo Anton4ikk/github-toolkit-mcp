@@ -164,7 +164,7 @@ test("worker returns 202 with empty body for notifications", async () => {
   assert.equal(await res.text(), "");
 });
 
-test("worker returns all 86 tools from tools/list", async () => {
+test("worker returns all 102 tools from tools/list", async () => {
   const res = await worker.fetch(
     makeRequest("/mcp", {
       body: { jsonrpc: "2.0", id: 3, method: "tools/list" },
@@ -173,7 +173,7 @@ test("worker returns all 86 tools from tools/list", async () => {
   );
   assert.equal(res.status, 200);
   const body = await res.json();
-  assert.equal(body.result.tools.length, 87);
+  assert.equal(body.result.tools.length, 102);
 });
 
 test("worker executes tool calls against mock GitHub API and enforces write restrictions", async () => {
@@ -261,4 +261,35 @@ test("worker supports GITHUB_PERSONAL_ACCESS_TOKEN fallback and batch requests",
   );
   assert.equal(onlyNotifs.status, 202);
   assert.equal(await onlyNotifs.text(), "");
+});
+
+test("remote Worker administers rulesets across separate authenticated requests", async () => {
+  const repo = "worker-test-repo";
+  const call = async (name, args, token = ACCESS_TOKEN) => {
+    const response = await worker.fetch(makeRequest("/mcp", {
+      token, body: { jsonrpc: "2.0", id: 20, method: "tools/call", params: { name, arguments: args } },
+    }), baseEnv());
+    if (response.status !== 200) return { status: response.status };
+    const { result } = await response.json();
+    return { error: result.isError === true, value: result.isError ? result.content[0].text : JSON.parse(result.content[0].text) };
+  };
+  const configuration = {
+    name: "Disabled test", target: "branch", enforcement: "disabled", bypass_actors: [],
+    conditions: { ref_name: { include: ["refs/heads/main"], exclude: [] } }, rules: [{ type: "deletion" }],
+  };
+  const args = { repo, configuration, confirm: true };
+  const before = mock.state.requests.length;
+  assert.equal((await call("create_repository_ruleset", args, "wrong-token")).status, 401);
+  assert.equal(mock.state.requests.length, before);
+  const created = await call("create_repository_ruleset", args);
+  assert.equal(created.error, false, created.value);
+  const ruleset_id = created.value.id;
+  const read = await call("get_repository_ruleset", { repo, ruleset_id });
+  const activated = await call("update_repository_ruleset", { repo, ruleset_id,
+    configuration: { enforcement: "active" }, expected_snapshot: read.value.snapshot, confirm: true });
+  assert.equal(activated.error, false, activated.value);
+  assert.equal(activated.value.enforcement, "active");
+  const stale = await call("delete_ruleset", { repo, ruleset_id, expected_snapshot: read.value.snapshot, confirm: true });
+  assert.equal(stale.error, true);
+  assert.match(stale.value, /snapshot/);
 });

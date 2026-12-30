@@ -20,6 +20,7 @@ import {
 
 function repoSummary(r) {
   return {
+    id: r.id,
     full_name: r.full_name,
     private: r.private,
     html_url: r.html_url,
