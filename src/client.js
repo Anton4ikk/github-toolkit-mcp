@@ -1,5 +1,5 @@
 const API_VERSION = "2022-11-28";
-const USER_AGENT = "github-toolkit-mcp/2.1.0";
+const USER_AGENT = "github-toolkit-mcp/2.1.1";
 
 export class GitHubError extends Error {
   constructor(message, status, details) {

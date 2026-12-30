@@ -848,3 +848,39 @@ test("PR creation policy is explicit, snapshot-guarded and cannot change unrelat
   assert.equal(stale.isError, true);
   assert.match(stale.text, /snapshot/);
 });
+
+test("admin exemption is limited to isolated merge/review rules with a matching non-bypassable PR and pinned CI gate", async () => {
+  const repo = "antonbazhenov", ref_name = { include: ["~DEFAULT_BRANCH"], exclude: [] };
+  const make = async (name, rules, bypass_actors = []) => {
+    const result = await call("create_repository_ruleset", { repo, confirm: true, configuration: {
+      name, target: "branch", enforcement: "active", conditions: { ref_name }, rules, bypass_actors,
+    } });
+    assert.equal(result.isError, false, result.text);
+    return result.value.id;
+  };
+  const exempt = [{ actor_type: "RepositoryRole", actor_id: 5, bypass_mode: "exempt" }];
+  const authority = await make("Merge authority", [{ type: "update" }], [
+    { actor_type: "RepositoryRole", actor_id: 5, bypass_mode: "always" },
+  ]);
+  const update = async (id, configuration) => {
+    const current = await call("get_repository_ruleset", { repo, ruleset_id: id });
+    return call("update_repository_ruleset", { repo, ruleset_id: id, configuration, expected_snapshot: current.value.snapshot, confirm: true });
+  };
+  const rejected = await update(authority, { bypass_actors: exempt });
+  assert.equal(rejected.isError, true);
+  assert.match(rejected.text, /no separate active PR/);
+  const gate = await make("Quality gate", [
+    { type: "deletion" }, { type: "non_fast_forward" },
+    { type: "pull_request", parameters: { required_approving_review_count: 0 } },
+    { type: "required_status_checks", parameters: { required_status_checks: [{ context: "lint", integration_id: 15368 }] } },
+  ]);
+  assert.equal((await update(gate, { bypass_actors: exempt })).isError, true);
+  assert.equal((await update(authority, { bypass_actors: [{ ...exempt[0], actor_id: 4 }] })).isError, true);
+  const accepted = await update(authority, { bypass_actors: exempt });
+  assert.equal(accepted.isError, false, accepted.text);
+  assert.equal(accepted.value.bypass_actors[0].bypass_mode, "exempt");
+  assert.equal((await update(authority, { conditions: { ref_name: { include: ["~ALL"], exclude: [] } } })).isError, true);
+  const review = await make("Code owner review", [{ type: "pull_request", parameters: { require_code_owner_review: true } }]);
+  assert.equal((await update(review, { bypass_actors: exempt })).isError, false);
+  assert.equal((await update(review, { rules: [{ type: "pull_request", parameters: { require_code_owner_review: false } }] })).isError, true);
+});

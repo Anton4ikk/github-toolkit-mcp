@@ -18,7 +18,7 @@ const actor = {
   type: "object", properties: {
     actor_id: { type: ["integer", "null"] },
     actor_type: { type: "string", enum: ["Integration", "RepositoryRole", "DeployKey", "User"] },
-    bypass_mode: { type: "string", enum: ["always", "pull_request"] },
+    bypass_mode: { type: "string", enum: ["always", "pull_request", "exempt"] },
   }, required: ["actor_type", "actor_id", "bypass_mode"], additionalProperties: false,
 };
 const stringList = { type: "array", items: { type: "string" }, maxItems: 100 };
@@ -121,7 +121,11 @@ function validateConfig(config, create) {
       if (!["Integration", "RepositoryRole", "User", "DeployKey"].includes(v.actor_type)) {
         throw new InputError("Only personal-repository bypass actor types are supported");
       }
-      if (!["always", "pull_request"].includes(v.bypass_mode)) throw new InputError("An explicit bypass_mode is required");
+      if (!["always", "pull_request", "exempt"].includes(v.bypass_mode)) throw new InputError("An explicit bypass_mode is required");
+      if (v.bypass_mode === "exempt") {
+        if (create) throw new InputError("Create the ruleset without exemptions first, then update it after verifying the separate PR and CI gate");
+        if (v.actor_type !== "RepositoryRole" || v.actor_id !== 5) throw new InputError("Exempt is limited to repository administrators");
+      }
       if (v.actor_type === "DeployKey") {
         if (v.actor_id !== null || v.bypass_mode !== "always") throw new InputError("DeployKey needs actor_id: null and bypass_mode: always");
       } else checkInt(v.actor_id, "actor_id");
@@ -200,6 +204,42 @@ function verifyLocalRuleset(repository, value) {
   }
 }
 
+// Exempt differs from Always: GitHub skips rule evaluation and emits no bypass
+// audit event. Permit it only on an isolated owner gate, with a separate active
+// non-bypassable rule covering the very same refs. This is a preflight, not
+// a lock against concurrent or later policy changes.
+async function verifyExemption(client, repository, next) {
+  const actors = next.bypass_actors;
+  if (!Array.isArray(actors) || !actors.some((entry) => entry.bypass_mode === "exempt")) return;
+  if (actors.length !== 1 || actors[0].actor_type !== "RepositoryRole" || actors[0].actor_id !== 5 ||
+      next.target !== "branch" || next.rules?.length !== 1) {
+    throw new InputError("Exempt is limited to a single repository admin on an isolated branch ruleset");
+  }
+  const rule = next.rules[0];
+  const review = rule.type === "pull_request" && rule.parameters?.require_code_owner_review === true;
+  if (rule.type !== "update" && !review) throw new InputError("Exempt is limited to isolated update authority or code-owner review, never a CI or general PR gate");
+  let candidates = 0;
+  for (let page = 1; page <= 5; page++) {
+    const list = await client.request("GET", repository.root + "/rulesets", { query: { includes_parents: false, per_page: 100, page } });
+    if (!Array.isArray(list)) break;
+    for (const summary of list) {
+      if (summary.id === next.id || summary.source_type !== "Repository" || summary.enforcement !== "active" || summary.target !== "branch") continue;
+      if (++candidates > 20) throw new InputError("Exempt refused: too many ruleset candidates for bounded verification");
+      const gate = await client.request("GET", repository.root + "/rulesets/" + checkInt(summary.id, "ruleset_id"));
+      if (gate.source_type !== "Repository" || gate.source?.toLowerCase() !== (repository.owner + "/" + repository.repo).toLowerCase() ||
+          gate.target !== "branch" || gate.enforcement !== "active" ||
+          !Array.isArray(gate.bypass_actors) || gate.bypass_actors.length ||
+          canonical(gate.conditions) !== canonical(next.conditions) || !Array.isArray(gate.rules)) continue;
+      const types = new Set(gate.rules.map((entry) => entry.type));
+      const checks = gate.rules.find((entry) => entry.type === "required_status_checks")?.parameters?.required_status_checks;
+      if (types.has("pull_request") && types.has("non_fast_forward") && types.has("deletion") &&
+          Array.isArray(checks) && checks.length && checks.every((check) => check.integration_id > 0)) return;
+    }
+    if (list.length < 100) break;
+  }
+  throw new InputError("Exempt refused: no separate active PR, pinned CI, deletion and force-push gate with identical ref conditions and no bypass actors");
+}
+
 function protectionPath(root, args) {
   return root + "/branches/" + encodeURIComponent(checkBranch(args.branch)) + "/protection";
 }
@@ -260,6 +300,7 @@ export const adminTools = [
       const before = await client.request("GET", path);
       verifyLocalRuleset(repository, before);
       await requireSnapshot(args.expected_snapshot, path, before);
+      await verifyExemption(client, repository, { ...before, ...body });
       return client.request("PUT", path, { body });
     }),
   tool("delete_ruleset", "Delete exactly one repository ruleset (not a repository). Prefer disabling it first. Requires current snapshot and confirm: true.", { ruleset_id: ID, expected_snapshot: SNAPSHOT, confirm: CONFIRM }, ["ruleset_id", "expected_snapshot", "confirm"], true,
