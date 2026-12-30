@@ -121,7 +121,7 @@ All writes in this category require an owned personal repository and `confirm: t
 | `get_repository_ruleset` | read | Read a ruleset and its configuration snapshot. |
 | `get_branch_rules` | read | Inspect active rulesets applying to a branch. |
 | `create_repository_ruleset` | write | Create a branch or tag ruleset with explicit targets, rules, enforcement and bypass actors. |
-| `update_repository_ruleset` | write | Update supplied fields, using the current snapshot; arrays replace their previous values. |
+| `update_repository_ruleset` | write | Update supplied fields, using the current snapshot; arrays replace their previous values. Exempt admin mode is limited to isolated update or code-owner rules backed by an independent PR/CI gate. |
 | `delete_ruleset` | write | Delete one owned ruleset, using the current snapshot. Prefer disabling it first. |
 | `get_branch_protection` | read | Inspect legacy branch protection and its snapshot. |
 | `replace_branch_protection` | write | Full legacy protection replacement for one branch, using the current snapshot. |
