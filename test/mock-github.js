@@ -23,6 +23,8 @@ export function createMockGitHub({ token = "test-token", login = "Anton4ikk" } =
   function addRepo(owner, name, { files = {}, isPrivate = false, defaultBranch = "main", branches } = {}) {
     const repo = {
       id: 1000 + state.repos.size + 1,
+      prPolicy: { has_pull_requests: true, pull_request_creation_policy: "all", allow_auto_merge: false,
+        allow_squash_merge: true, allow_merge_commit: true, allow_rebase_merge: true, delete_branch_on_merge: false },
       owner, name, private: isPrivate, description: null, default_branch: defaultBranch,
       blobs: new Map(), trees: new Map(), commits: new Map(), refs: new Map(), pulls: new Map(), issues: new Map(),
       rulesets: new Map(), protections: new Map(), collaborators: new Map(), invitations: new Map(),
@@ -70,6 +72,7 @@ export function createMockGitHub({ token = "test-token", login = "Anton4ikk" } =
 
   function repoJson(repo) {
     return {
+      ...repo.prPolicy,
       id: repo.id,
       full_name: repo.owner + "/" + repo.name,
       private: repo.private,
@@ -176,7 +179,13 @@ export function createMockGitHub({ token = "test-token", login = "Anton4ikk" } =
       if (!repo) return send(res, 404, { message: "Not Found" });
       const rest = parts.slice(3);
 
-      if (rest.length === 0) return send(res, 200, repoJson(repo));
+      if (rest.length === 0) {
+        if (req.method === "PATCH") {
+          if (state.denyAdministration) return send(res, 403, { message: "Resource not accessible by personal access token" });
+          Object.assign(repo.prPolicy, body);
+        }
+        return send(res, 200, repoJson(repo));
+      }
 
       if (["rulesets", "rules", "collaborators", "invitations"].includes(rest[0]) || rest[0] === "branches" && rest.at(-1) === "protection") {
         if (state.denyAdministration) return send(res, 403, { message: "Resource not accessible by personal access token" });

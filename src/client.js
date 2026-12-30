@@ -43,7 +43,8 @@ function rerunsWorkflow(method, path) {
   return method === "POST" && /^\/repos\/[^/]+\/[^/]+\/actions\/runs\/\d+\/rerun-failed-jobs$/.test(path);
 }
 
-function administrationEndpoint(path) {
+function administrationEndpoint(method, path) {
+  if (method === "PATCH" && /^\/repos\/[^/]+\/[^/]+$/.test(path)) return true;
   return /^\/repos\/[^/]+\/[^/]+\/(?:rulesets(?:\/|$)|rules\/branches\/|branches\/[^/]+\/protection(?:\/|$)|collaborators\/[^/]+(?:\/|$)|invitations(?:\/|$))/.test(path);
 }
 
@@ -119,7 +120,7 @@ export function createClient(env = globalThis.process?.env || {}) {
         hint = " For re-running failed jobs, check GITHUB_TOKEN: a fine-grained PAT needs Actions (Read and write); a classic PAT needs the repo scope.";
       } else if (res.status === 403 && modifiesInstallationRepo(method, path)) {
         hint = " For changing GitHub App installation repository access, check GITHUB_TOKEN: a fine-grained PAT needs 'GitHub App installation repository access' (Read and write); a classic PAT needs the repo scope.";
-      } else if ([403, 404, 422].includes(res.status) && administrationEndpoint(path)) {
+      } else if ([403, 404, 422].includes(res.status) && administrationEndpoint(method, path)) {
         const access = method === "GET" ? "Read (or Read and write)" : "Read and write";
         hint = " Check repository ownership, the endpoint-specific GitHub token permissions (Administration: " + access + " for protection and access management), and plan eligibility (private repository branch rules and protection require Pro or Team). No plan or permission changes are made automatically.";
       } else if (res.status === 403) hint = " The token may lack the required permission for this repository.";

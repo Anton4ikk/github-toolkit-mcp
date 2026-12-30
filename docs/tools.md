@@ -1,12 +1,12 @@
-# Tool Reference (100 Tools)
+# Tool Reference (102 Tools)
 
-All 100 tools are exposed identically across local `stdio`, Cloudflare Workers, and the Linux VPS Node.js HTTP server.
+All 102 tools are exposed identically across local `stdio`, Cloudflare Workers, and the Linux VPS Node.js HTTP server.
 
 ## Built-in safety defaults
 
 * **Reads** work on any public or private repository your `GITHUB_TOKEN` can access.
 * **Writes** are restricted to repositories owned by the authenticated GitHub account.
-* **Merges, administration writes and App access changes** require `confirm: true`; changes to existing rules/protection also require a fresh snapshot.
+* **Merges, administration writes and App access changes** require `confirm: true`; changes to existing rules/protection and PR policy also require a fresh snapshot.
 * **No destructive footguns:** there are no tools to delete repositories or force push.
 
 ---
@@ -109,12 +109,14 @@ Both commit tools need [additional token permission](configuration.md#github-tok
 
 ---
 
-## Repository administration (13)
+## Repository administration (15)
 
 All writes in this category require an owned personal repository and `confirm: true`. See [the setup and examples](repository-administration.md).
 
 | Tool | Access | Description |
 | --- | --- | --- |
+| `get_repository_pull_request_policy` | read | Inspect PR creation and merge settings and snapshot. |
+| `update_repository_pull_request_policy` | write | Update explicitly supplied PR creation and merge settings, using current snapshot. |
 | `list_repository_rulesets` | read | List rulesets, including inherited rulesets by default. |
 | `get_repository_ruleset` | read | Read a ruleset and its configuration snapshot. |
 | `get_branch_rules` | read | Inspect active rulesets applying to a branch. |

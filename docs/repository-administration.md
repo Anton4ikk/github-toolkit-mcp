@@ -1,6 +1,6 @@
 # Protect a repository
 
-Toolkit can now configure branch and tag rulesets, inspect and replace classic branch protection, and manage personal-repository collaborators and invitations. The same tools work on stdio, VPS HTTP and Cloudflare Workers.
+Toolkit can now configure branch and tag rulesets, inspect and replace classic branch protection, control PR creation and merge methods, and manage personal-repository collaborators and invitations. The same tools work on stdio, VPS HTTP and Cloudflare Workers.
 
 ## Before you start
 
@@ -11,10 +11,11 @@ Toolkit can now configure branch and tag rulesets, inspect and replace classic b
 
 ## Setup order
 
-1. Read the default branch using `get_repository`. Check collaborators, installed apps and active rules with `list_repository_collaborators`, `list_user_installations`, `list_installation_repositories`, `list_repository_rulesets`, `get_branch_rules` and `get_branch_protection`. A ruleset and classic branch protection may both apply.
-2. Use an ordinary feature branch and PR to add `.github/CODEOWNERS` (see [GitHub's syntax](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners)). For example, assign a real owner to `.github/workflows/` and `.github/CODEOWNERS` first. Assign all files with `* @your-login` only if you want all changes to require that owner. Codeowners must have write access. Opening a PR does not itself enforce review; enable the corresponding ruleset rule.
-3. Identify the exact successful PR CI check contexts using the existing Actions and check-run tools. Do not select post-merge deployment jobs as required pre-merge checks: those would never run before merge.
-4. Create a disabled ruleset, inspect it, and approve activation with its current snapshot. Confirm the whole proposed configuration before applying any write. The following example illustrates the API payload; replace the repository, ref and check context with real values.
+1. Read PR creation and merge settings with `get_repository_pull_request_policy`. If GitHub exposes the policy, `update_repository_pull_request_policy` can set `pull_request_creation_policy: "collaborators_only"` (or `all`), enable/disable PRs, choose merge methods, and disable auto-merge. It only sends supplied PR settings; pass the returned snapshot and confirmation. Rulesets still decide who can update a protected branch.
+2. Read the default branch using `get_repository`. Check collaborators, installed apps and active rules with `list_repository_collaborators`, `list_user_installations`, `list_installation_repositories`, `list_repository_rulesets`, `get_branch_rules` and `get_branch_protection`. A ruleset and classic branch protection may both apply.
+3. Use an ordinary feature branch and PR to add `.github/CODEOWNERS` (see [GitHub's syntax](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners)). For example, assign a real owner to `.github/workflows/` and `.github/CODEOWNERS` first. Assign all files with `* @your-login` only if you want all changes to require that owner. Codeowners must have write access. Opening a PR does not itself enforce review; enable the corresponding ruleset rule.
+4. Identify the exact successful PR CI check contexts using the existing Actions and check-run tools. Do not select post-merge deployment jobs as required pre-merge checks: those would never run before merge.
+5. Create a disabled ruleset, inspect it, and approve activation with its current snapshot. Confirm the whole proposed configuration before applying any write. The following example illustrates the API payload; replace the repository, ref and check context with real values.
 
 ```json
 {

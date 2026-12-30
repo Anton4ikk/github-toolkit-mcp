@@ -27,7 +27,7 @@ A **fine-grained personal access token** is recommended so you can scope access 
 | **Actions** | Read (or Read and write) | Listing workflows, runs, jobs, and downloading job logs; grant **Read and write** to use `disable_workflow`, `enable_workflow` and `rerun_failed_jobs` |
 | **GitHub App installation repository access** | Read and write (optional) | Listing user installations/repositories and adding or removing a repository from a `selected`-repo GitHub App installation (classic PATs use the `repo` scope) |
 | **Workflows** | Read and write (optional) | Creating or updating files under `.github/workflows/` with `create_or_update_file` or `push_files`; grant alongside **Contents: Read and write** only on repositories that need workflow edits |
-| **Administration** | Read and write (optional) | Repository ruleset writes, classic branch protection, collaborator invitations and removal. Grant only to repositories you want to administer. Read-only inspection may require Administration: Read; ruleset reads can use Metadata. |
+| **Administration** | Read and write (optional) | Repository ruleset writes, classic branch protection, PR policy changes, collaborator invitations and removal. Grant only to repositories you want to administer. Read-only inspection may require Administration: Read; ruleset reads can use Metadata. |
 | **Metadata** | Read | Automatically included by GitHub on fine-grained tokens |
 
 If you want to create new repositories with `create_repository`, your token must also allow repository creation on your account (for example a classic PAT with `repo` scope, or an account-scoped fine-grained token where supported).

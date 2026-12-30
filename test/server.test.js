@@ -96,7 +96,7 @@ test("ping", async () => {
 test("tools/list exposes the full toolkit without repository deletion or force push", async () => {
   const res = await request("tools/list");
   const names = res.result.tools.map((t) => t.name);
-  assert.equal(names.length, 100);
+  assert.equal(names.length, 102);
   for (const expected of [
     "get_me",
     "get_ci_failure_summary",
@@ -828,4 +828,23 @@ test("installation changes reject unconfirmed grants, unknown repository IDs and
     { installation_id: 503, repository_id: repo_id, confirm: true },
   ]) assert.equal((await call("add_repository_to_installation", args)).isError, true);
   assert.equal(writes(), before);
+});
+
+test("PR creation policy is explicit, snapshot-guarded and cannot change unrelated repository settings", async () => {
+  const repo = "antonbazhenov";
+  const previous = await call("get_repository_pull_request_policy", { repo });
+  assert.equal(previous.value.configuration.pull_request_creation_policy, "all");
+  const args = { repo, expected_snapshot: previous.value.snapshot, confirm: true };
+  for (const configuration of [
+    { private: false }, { pull_request_creation_policy: "anyone" }, { allow_auto_merge: "false" }, {},
+  ]) assert.equal((await call("update_repository_pull_request_policy", { ...args, configuration })).isError, true);
+  const configuration = { pull_request_creation_policy: "collaborators_only", allow_auto_merge: false };
+  assert.equal((await call("update_repository_pull_request_policy", { ...args, configuration, confirm: false })).isError, true);
+  const result = await call("update_repository_pull_request_policy", { ...args, configuration });
+  assert.equal(result.isError, false, result.text);
+  assert.equal(result.value.configuration.pull_request_creation_policy, "collaborators_only");
+  assert.equal(result.value.configuration.allow_squash_merge, true);
+  const stale = await call("update_repository_pull_request_policy", { ...args, configuration: { allow_auto_merge: true } });
+  assert.equal(stale.isError, true);
+  assert.match(stale.text, /snapshot/);
 });

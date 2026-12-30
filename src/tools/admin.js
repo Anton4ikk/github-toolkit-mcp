@@ -54,6 +54,24 @@ const PROTECTION_FIELDS = {
   allow_fork_syncing: { type: "boolean" },
 };
 
+const PR_POLICY_FIELDS = {
+  has_pull_requests: { type: "boolean" },
+  pull_request_creation_policy: { type: "string", enum: ["all", "collaborators_only"] },
+  allow_auto_merge: { type: "boolean" },
+  allow_squash_merge: { type: "boolean" },
+  allow_merge_commit: { type: "boolean" },
+  allow_rebase_merge: { type: "boolean" },
+  delete_branch_on_merge: { type: "boolean" },
+};
+
+function prPolicy(repo) {
+  const values = {};
+  for (const key of Object.keys(PR_POLICY_FIELDS)) {
+    if (Object.hasOwn(repo, key)) values[key] = repo[key];
+  }
+  return values;
+}
+
 function confirm(args) {
   if (args.confirm !== true) throw new InputError("Refusing administration change: pass confirm: true after reviewing the exact change.");
 }
@@ -153,8 +171,9 @@ function tool(name, description, props, required, write, run) {
     async run(client, args) {
       if (write) confirm(args);
       const repository = await resolveRepo(client, args, { write });
+      let actual;
       if (write) {
-        const actual = await client.request("GET", repository.root);
+        actual = await client.request("GET", repository.root);
         const expected = repository.owner + "/" + repository.repo;
         if (actual.full_name?.toLowerCase() !== expected.toLowerCase() ||
             actual.owner?.login?.toLowerCase() !== repository.me.toLowerCase() ||
@@ -162,7 +181,7 @@ function tool(name, description, props, required, write, run) {
           throw new InputError("Refusing administration change: personal repository ownership could not be verified");
         }
       }
-      return run(client, repository, args);
+      return run(client, repository, args, actual);
     },
   };
 }
@@ -202,6 +221,27 @@ function collaboratorPath(repository, args, write = false) {
 }
 
 export const adminTools = [
+  tool("get_repository_pull_request_policy", "Read who may create PRs, whether PRs are enabled, allowed merge methods and auto-merge settings; returns a snapshot.", {}, [], false,
+    async (client, { root }) => withSnapshot(root, prPolicy(await client.request("GET", root)))),
+  tool("update_repository_pull_request_policy", "Change only supplied PR creation or merge settings on an owned personal repository. No visibility, default branch or other repository settings can be changed. Requires current snapshot and confirm: true.", { configuration: { type: "object", properties: PR_POLICY_FIELDS, additionalProperties: false }, expected_snapshot: SNAPSHOT, confirm: CONFIRM }, ["configuration", "expected_snapshot", "confirm"], true,
+    async (client, { root }, args, actual) => {
+      const body = args.configuration;
+      allowedKeys(body, PR_POLICY_FIELDS, "configuration");
+      if (!Object.keys(body).length) throw new InputError("At least one explicit PR policy setting is required");
+      const before = prPolicy(actual);
+      for (const [key, value] of Object.entries(body)) {
+        if (!Object.hasOwn(before, key)) throw new InputError("GitHub did not expose " + key + "; cannot verify current setting");
+        if (key === "pull_request_creation_policy") {
+          if (!["all", "collaborators_only"].includes(value)) throw new InputError("Invalid pull_request_creation_policy");
+        } else if (typeof value !== "boolean") throw new InputError(key + " must be boolean");
+      }
+      await requireSnapshot(args.expected_snapshot, root, before);
+      const updated = prPolicy(await client.request("PATCH", root, { body }));
+      for (const [key, value] of Object.entries(body)) {
+        if (updated[key] !== value) throw new InputError("GitHub returned an unexpected value for " + key + "; inspect the current policy before retrying");
+      }
+      return withSnapshot(root, updated);
+    }),
   tool("list_repository_rulesets", "List repository rulesets, including inherited rulesets by default.", { include_parents: { type: "boolean" }, ...PAGE_PROPS }, [], false,
     (client, { root }, args) => client.request("GET", root + "/rulesets", { query: { includes_parents: args.include_parents !== false, per_page: args.per_page || 30, page: args.page } })),
   tool("get_repository_ruleset", "Read one ruleset and its snapshot for safe updates or deletion.", { ruleset_id: ID }, ["ruleset_id"], false,
