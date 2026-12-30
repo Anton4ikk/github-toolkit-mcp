@@ -4,13 +4,13 @@ import { tools, callTool } from "./tools/index.js";
 export const SERVER_INFO = {
   name: "github-toolkit-mcp",
   title: "GitHub Toolkit MCP",
-  version: "2.0.0",
+  version: "2.1.0",
 };
 
 export const SUPPORTED_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
 const INSTRUCTIONS =
-  "Full GitHub MCP server with repository creation and file commit tools. Reads work on any repository the token can access. Writes are limited to repositories owned by the token account. Merging a pull request requires confirm: true. There are no tools to delete repositories or force push.";
+  "Full GitHub MCP server with repository creation and file commit tools. Reads work on any repository the token can access. Writes are limited to repositories owned by the token account. Merging a pull request, repository administration changes and GitHub App access changes require confirm: true. For ruleset or protection changes, read the current snapshot before replacing existing settings. There are no tools to delete repositories or force push.";
 
 function makeResult(id, result) {
   return { jsonrpc: "2.0", id, result };

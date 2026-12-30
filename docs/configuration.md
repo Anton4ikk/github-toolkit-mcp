@@ -27,6 +27,7 @@ A **fine-grained personal access token** is recommended so you can scope access 
 | **Actions** | Read (or Read and write) | Listing workflows, runs, jobs, and downloading job logs; grant **Read and write** to use `disable_workflow`, `enable_workflow` and `rerun_failed_jobs` |
 | **GitHub App installation repository access** | Read and write (optional) | Listing user installations/repositories and adding or removing a repository from a `selected`-repo GitHub App installation (classic PATs use the `repo` scope) |
 | **Workflows** | Read and write (optional) | Creating or updating files under `.github/workflows/` with `create_or_update_file` or `push_files`; grant alongside **Contents: Read and write** only on repositories that need workflow edits |
+| **Administration** | Read and write (optional) | Repository ruleset writes, classic branch protection, collaborator invitations and removal. Grant only to repositories you want to administer. Read-only inspection may require Administration: Read; ruleset reads can use Metadata. |
 | **Metadata** | Read | Automatically included by GitHub on fine-grained tokens |
 
 If you want to create new repositories with `create_repository`, your token must also allow repository creation on your account (for example a classic PAT with `repo` scope, or an account-scoped fine-grained token where supported).
@@ -41,6 +42,8 @@ Read-only usage: if you only want read access, grant **Read-only** permissions o
 
 ---
 
+For Pro/Team eligibility and a safe setup sequence, see [repository administration](repository-administration.md). No paid plan or token permissions are changed automatically.
+
 ## Authentication and security model
 
 ### Remote HTTP endpoints (`src/worker.js` and `src/http.js`)
@@ -53,7 +56,8 @@ Read-only usage: if you only want read access, grant **Read-only** permissions o
 ### Tool-level safety guardrails
 
 * **Owner-scoped writes:** Every write tool checks the authenticated user login from GitHub (`get_me`) and refuses to modify repositories owned by any other user or organization.
-* **Explicit confirmation for destructive actions:** `merge_pull_request` and `remove_repository_from_installation` reject requests unless `confirm: true` is passed.
+* **Explicit confirmation:** merges, all repository administration writes, and both addition and removal of App repository access reject requests unless `confirm: true` is passed. Administrators must review the exact change. Ruleset and legacy protection updates/deletion use a current snapshot; this detects changes observed before the write, but is not an atomic GitHub compare-and-set.
+* **Scope:** administration writes verify the actual personal repository owner. App access changes verify both installation account and repository ID. The server cannot distinguish a human from an assistant using the same owner PAT.
 * **No destructive repository tools:** There are no tools to delete repositories, delete branches, or force push.
 * **Input validation:** File paths reject traversal segments (`..`) and invalid branch refs before calling GitHub.
 * **No secret echoing:** Error messages and logs never print `GITHUB_TOKEN` or `MCP_ACCESS_TOKEN`.

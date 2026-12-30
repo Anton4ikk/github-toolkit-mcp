@@ -96,7 +96,7 @@ test("ping", async () => {
 test("tools/list exposes the full toolkit without repository deletion or force push", async () => {
   const res = await request("tools/list");
   const names = res.result.tools.map((t) => t.name);
-  assert.equal(names.length, 87);
+  assert.equal(names.length, 100);
   for (const expected of [
     "get_me",
     "get_ci_failure_summary",
@@ -611,21 +611,26 @@ test("rerun_failed_jobs re-runs a failed completed run and refuses runs with not
 });
 
 test("GitHub App installation tools list, add, remove with confirm: true, and handle 422 and 403", async () => {
+  const extraRepo = mock.addRepo("Anton4ikk", "tictac_4x4_react", { files: { "README.md": "# demo" } });
+  const siteRepo = mock.state.repos.get("Anton4ikk/antonbazhenov");
+  const rid1 = extraRepo.id, rid2 = siteRepo.id;
   mock.state.installations.set(501, {
     id: 501,
     app_slug: "netlify",
+    account: { login: "Anton4ikk", type: "User" },
     repository_selection: "selected",
     repositories: new Map([
-      [1001, { id: 1001, full_name: "Anton4ikk/tictac_4x4_react" }],
-      [1002, { id: 1002, full_name: "Anton4ikk/antonbazhenov" }],
+      [rid1, { id: rid1, full_name: "Anton4ikk/tictac_4x4_react" }],
+      [rid2, { id: rid2, full_name: "Anton4ikk/antonbazhenov" }],
     ]),
   });
   mock.state.installations.set(502, {
     id: 502,
     app_slug: "cursor",
+    account: { login: "Anton4ikk", type: "User" },
     repository_selection: "all",
     repositories: new Map([
-      [1001, { id: 1001, full_name: "Anton4ikk/tictac_4x4_react" }],
+      [rid1, { id: rid1, full_name: "Anton4ikk/tictac_4x4_react" }],
     ]),
   });
 
@@ -639,7 +644,7 @@ test("GitHub App installation tools list, add, remove with confirm: true, and ha
 
   const noConfirm = await call("remove_repository_from_installation", {
     installation_id: 501,
-    repository_id: 1001,
+    repository_id: rid1,
     confirm: false,
   });
   assert.equal(noConfirm.isError, true);
@@ -647,7 +652,7 @@ test("GitHub App installation tools list, add, remove with confirm: true, and ha
 
   const removed = await call("remove_repository_from_installation", {
     installation_id: 501,
-    repository_id: 1001,
+    repository_id: rid1,
     confirm: true,
   });
   assert.equal(removed.isError, false, removed.text);
@@ -656,7 +661,7 @@ test("GitHub App installation tools list, add, remove with confirm: true, and ha
 
   const lastRepo = await call("remove_repository_from_installation", {
     installation_id: 501,
-    repository_id: 1002,
+    repository_id: rid2,
     confirm: true,
   });
   assert.equal(lastRepo.isError, true);
@@ -664,7 +669,7 @@ test("GitHub App installation tools list, add, remove with confirm: true, and ha
 
   const allSelection = await call("remove_repository_from_installation", {
     installation_id: 502,
-    repository_id: 1001,
+    repository_id: rid1,
     confirm: true,
   });
   assert.equal(allSelection.isError, true);
@@ -672,17 +677,18 @@ test("GitHub App installation tools list, add, remove with confirm: true, and ha
 
   const added = await call("add_repository_to_installation", {
     installation_id: 501,
-    repository_id: 1001,
+    repository_id: rid1,
+    confirm: true,
   });
   assert.equal(added.isError, false, added.text);
   assert.equal(added.value.added, true);
-  assert.equal(mock.state.installations.get(501).repositories.has(1001), true);
+  assert.equal(mock.state.installations.get(501).repositories.has(rid1), true);
 
   mock.state.denyInstallationRepoWrite = true;
   try {
     const denied = await call("remove_repository_from_installation", {
       installation_id: 501,
-      repository_id: 1001,
+      repository_id: rid1,
       confirm: true,
     });
     assert.equal(denied.isError, true);
@@ -691,4 +697,135 @@ test("GitHub App installation tools list, add, remove with confirm: true, and ha
   } finally {
     mock.state.denyInstallationRepoWrite = false;
   }
+});
+
+test("ruleset administration is opt-in, owner-scoped, snapshot-bound and preserves unrelated fields", async () => {
+  const repo = "antonbazhenov";
+  const config = {
+    name: "Review and checks", target: "branch", enforcement: "active", bypass_actors: [],
+    conditions: { ref_name: { include: ["refs/heads/main"], exclude: [] } },
+    rules: [
+      { type: "non_fast_forward" }, { type: "deletion" },
+      { type: "pull_request", parameters: {
+        dismiss_stale_reviews_on_push: true, require_code_owner_review: true,
+        require_last_push_approval: false, required_approving_review_count: 1,
+        required_review_thread_resolution: true,
+      } },
+      { type: "required_status_checks", parameters: {
+        required_status_checks: [{ context: "Tests" }], strict_required_status_checks_policy: true,
+      } },
+    ],
+  };
+  const writes = () => mock.state.requests.filter((r) => ["POST", "PUT", "DELETE"].includes(r.method)).length;
+  const before = writes();
+  for (const args of [
+    { repo, configuration: config },
+    { repo, configuration: config, confirm: "true" },
+    { owner: "someone-else", repo: "theirs", configuration: config, confirm: true },
+    { repo, configuration: { ...config, bypass_actors: [{ actor_type: "Integration", actor_id: 1 }] }, confirm: true },
+    { repo, configuration: { ...config, target: "push" }, confirm: true },
+    { repo, configuration: { ...config, conditions: { ref_name: { include: [], exclude: [] } } }, confirm: true },
+  ]) assert.equal((await call("create_repository_ruleset", args)).isError, true);
+  assert.equal(writes(), before);
+
+  const created = await call("create_repository_ruleset", { repo, configuration: config, confirm: true });
+  assert.equal(created.isError, false, created.text);
+  const ruleset_id = created.value.id;
+  const args = { repo, ruleset_id };
+  const list = await call("list_repository_rulesets", { repo });
+  assert.equal(list.value.length, 1);
+  const read = await call("get_repository_ruleset", args);
+  assert.match(read.value.snapshot, /^[0-9a-f]{64}$/);
+  assert.deepEqual(read.value.configuration.rules, config.rules);
+  const effective = await call("get_branch_rules", { repo, branch: "main" });
+  assert.deepEqual(effective.value, config.rules);
+
+  const update = await call("update_repository_ruleset", {
+    ...args, configuration: { name: "New name" }, expected_snapshot: read.value.snapshot, confirm: true,
+  });
+  assert.equal(update.isError, false, update.text);
+  assert.deepEqual(update.value.rules, config.rules);
+  const old = writes();
+  for (const tool of ["update_repository_ruleset", "delete_ruleset"]) {
+    const stale = await call(tool, { ...args, configuration: { enforcement: "disabled" }, expected_snapshot: read.value.snapshot, confirm: true });
+    assert.equal(stale.isError, true);
+    assert.match(stale.text, /snapshot/);
+  }
+  assert.equal(writes(), old);
+
+  const current = await call("get_repository_ruleset", args);
+  const state = mock.state.repos.get("Anton4ikk/" + repo);
+  state.rulesets.get(ruleset_id).source_type = "Organization";
+  const inherited = await call("get_repository_ruleset", args);
+  assert.equal((await call("delete_ruleset", { ...args, expected_snapshot: inherited.value.snapshot, confirm: true })).isError, true);
+  state.rulesets.get(ruleset_id).source_type = "Repository";
+  assert.equal((await call("delete_ruleset", { ...args, expected_snapshot: current.value.snapshot, confirm: false })).isError, true);
+  const deleted = await call("delete_ruleset", { ...args, expected_snapshot: current.value.snapshot, confirm: true });
+  assert.equal(deleted.isError, false, deleted.text);
+  assert.equal((await call("list_repository_rulesets", { repo })).value.length, 0);
+});
+
+test("classic protection reads distinguish missing protection from inaccessible branch; full replacement needs matching snapshot", async () => {
+  const repo = "antonbazhenov", branch = "main";
+  const ref = { repo, branch };
+  const previous = await call("get_branch_protection", ref);
+  assert.equal(previous.isError, false, previous.text);
+  assert.equal(previous.value.configuration, null);
+  const invalid = await call("get_branch_protection", { repo, branch: "no-such-branch" });
+  assert.equal(invalid.isError, true);
+  const configuration = {
+    required_status_checks: { strict: true, contexts: ["Tests"] }, enforce_admins: true,
+    required_pull_request_reviews: { required_approving_review_count: 1, require_code_owner_reviews: true },
+    restrictions: null, required_linear_history: false, allow_force_pushes: false,
+    allow_deletions: false, block_creations: false, required_conversation_resolution: true,
+    lock_branch: false, allow_fork_syncing: false,
+  };
+  const partial = await call("replace_branch_protection", { ...ref, configuration: { enforce_admins: true }, expected_snapshot: previous.value.snapshot, confirm: true });
+  assert.equal(partial.isError, true);
+  const result = await call("replace_branch_protection", { ...ref, configuration, expected_snapshot: previous.value.snapshot, confirm: true });
+  assert.equal(result.isError, false, result.text);
+  const read = await call("get_branch_protection", ref);
+  assert.deepEqual(read.value.configuration, configuration);
+  assert.notEqual(read.value.snapshot, previous.value.snapshot);
+  assert.equal((await call("replace_branch_protection", { ...ref, configuration, expected_snapshot: previous.value.snapshot, confirm: true })).isError, true);
+  mock.state.denyAdministration = true;
+  try {
+    const denied = await call("replace_branch_protection", { ...ref, configuration, expected_snapshot: read.value.snapshot, confirm: true });
+    assert.equal(denied.isError, true);
+    assert.match(denied.text, /403.*Administration/);
+  } finally { mock.state.denyAdministration = false; }
+});
+
+test("collaborator invitations, access checks and removals require explicit confirmation", async () => {
+  const repo = "antonbazhenov";
+  const state = mock.state.repos.get("Anton4ikk/" + repo);
+  const user = "test-collaborator";
+  assert.equal((await call("get_repository_collaborator_permission", { repo, username: "Anton4ikk" })).value.permission, "admin");
+  assert.equal((await call("invite_repository_collaborator", { repo, username: user })).isError, true);
+  assert.equal((await call("invite_repository_collaborator", { repo, username: "Anton4ikk", confirm: true })).isError, true);
+  const invite = await call("invite_repository_collaborator", { repo, username: user, confirm: true });
+  assert.equal(invite.isError, false, invite.text);
+  const id = invite.value.invitation.id;
+  assert.equal((await call("list_repository_invitations", { repo })).value[0].id, id);
+  assert.equal((await call("cancel_repository_invitation", { repo, invitation_id: id })).isError, true);
+  assert.equal((await call("cancel_repository_invitation", { repo, invitation_id: id, confirm: true })).value.cancelled, true);
+  state.collaborators.set(user, "write");
+  assert.equal((await call("get_repository_collaborator_permission", { repo, username: user })).value.permission, "write");
+  assert.equal((await call("remove_repository_collaborator", { repo, username: user, confirm: false })).isError, true);
+  assert.equal((await call("remove_repository_collaborator", { repo, username: "anton4ikk", confirm: true })).isError, true);
+  assert.equal((await call("remove_repository_collaborator", { repo, username: user, confirm: true })).value.removed, true);
+  assert.equal((await call("get_repository_collaborator_permission", { repo, username: user })).value.permission, "none");
+});
+
+test("installation changes reject unconfirmed grants, unknown repository IDs and foreign installations", async () => {
+  const repo_id = mock.state.repos.get("Anton4ikk/antonbazhenov").id;
+  mock.state.installations.set(503, { id: 503, account: { login: "someone-else", type: "Organization" }, repository_selection: "selected", repositories: new Map() });
+  const writes = () => mock.state.requests.filter((r) => r.method === "PUT" || r.method === "DELETE").length;
+  const before = writes();
+  for (const args of [
+    { installation_id: 501, repository_id: repo_id },
+    { installation_id: 501, repository_id: mock.state.repos.get("someone-else/theirs").id, confirm: true },
+    { installation_id: 503, repository_id: repo_id, confirm: true },
+  ]) assert.equal((await call("add_repository_to_installation", args)).isError, true);
+  assert.equal(writes(), before);
 });

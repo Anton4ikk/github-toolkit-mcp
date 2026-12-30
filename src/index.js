@@ -1,7 +1,11 @@
 #!/usr/bin/env node
+import { webcrypto } from "node:crypto";
 import { createInterface } from "node:readline";
 import { createClient } from "./client.js";
 import { createMcpHandler, makeError } from "./mcp.js";
+
+// Node 18 does not always expose Web Crypto globally.
+if (!globalThis.crypto) globalThis.crypto = webcrypto;
 
 let client;
 try {

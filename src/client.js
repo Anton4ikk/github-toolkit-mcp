@@ -1,5 +1,5 @@
 const API_VERSION = "2022-11-28";
-const USER_AGENT = "github-toolkit-mcp/2.0.0";
+const USER_AGENT = "github-toolkit-mcp/2.1.0";
 
 export class GitHubError extends Error {
   constructor(message, status, details) {
@@ -41,6 +41,10 @@ function togglesWorkflow(method, path) {
 
 function rerunsWorkflow(method, path) {
   return method === "POST" && /^\/repos\/[^/]+\/[^/]+\/actions\/runs\/\d+\/rerun-failed-jobs$/.test(path);
+}
+
+function administrationEndpoint(path) {
+  return /^\/repos\/[^/]+\/[^/]+\/(?:rulesets(?:\/|$)|rules\/branches\/|branches\/[^/]+\/protection(?:\/|$)|collaborators\/[^/]+(?:\/|$)|invitations(?:\/|$))/.test(path);
 }
 
 function modifiesInstallationRepo(method, path) {
@@ -115,6 +119,9 @@ export function createClient(env = globalThis.process?.env || {}) {
         hint = " For re-running failed jobs, check GITHUB_TOKEN: a fine-grained PAT needs Actions (Read and write); a classic PAT needs the repo scope.";
       } else if (res.status === 403 && modifiesInstallationRepo(method, path)) {
         hint = " For changing GitHub App installation repository access, check GITHUB_TOKEN: a fine-grained PAT needs 'GitHub App installation repository access' (Read and write); a classic PAT needs the repo scope.";
+      } else if ([403, 404, 422].includes(res.status) && administrationEndpoint(path)) {
+        const access = method === "GET" ? "Read (or Read and write)" : "Read and write";
+        hint = " Check repository ownership, the endpoint-specific GitHub token permissions (Administration: " + access + " for protection and access management), and plan eligibility (private repository branch rules and protection require Pro or Team). No plan or permission changes are made automatically.";
       } else if (res.status === 403) hint = " The token may lack the required permission for this repository.";
       throw new GitHubError("GitHub API " + method + " " + path + " failed with " + res.status + ": " + msg + extra + "." + hint, res.status, data);
     }
@@ -207,7 +214,7 @@ export function checkNonEmpty(value, name) {
 }
 
 export function checkInt(value, name) {
-  if (typeof value !== "number" || !Number.isInteger(value) || value < 1) {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1) {
     throw new InputError(name + " must be a positive integer");
   }
   return value;

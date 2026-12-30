@@ -1,9 +1,13 @@
 #!/usr/bin/env node
+import { webcrypto } from "node:crypto";
 import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
 import { createClient } from "./client.js";
 import worker from "./worker.js";
+
+// Node 18 does not always expose Web Crypto globally.
+if (!globalThis.crypto) globalThis.crypto = webcrypto;
 
 const DEFAULT_HOST = "127.0.0.1";
 const DEFAULT_PORT = 8787;
