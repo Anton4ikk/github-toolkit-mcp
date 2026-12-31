@@ -1,6 +1,6 @@
 {
   "name": "github-toolkit-mcp",
-  "version": "2.2.0",
+  "version": "2.2.1",
   "description": "Zero-dependency MCP server for GitHub (local stdio, Cloudflare Workers, or Linux VPS HTTP) covering repositories, commits, pull requests, issues, discussions, Actions, repository administration, and search",
   "type": "module",
   "main": "src/index.js",

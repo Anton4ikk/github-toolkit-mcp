@@ -146,8 +146,15 @@ export function createMockGitHub({ token = "test-token", login = "Anton4ikk" } =
 
     if (p === "/graphql" && req.method === "POST" && body?.query?.includes("createCommitOnBranch")) {
       const input = body.variables.input;
+      // Match the live GraphQL CommittableBranch input schema. Do not silently
+      // accept refName (the real GitHub API requires branchName).
+      if (!input.branch || typeof input.branch.branchName !== "string" ||
+          typeof input.branch.repositoryNameWithOwner !== "string" ||
+          Object.keys(input.branch).some(k => !["repositoryNameWithOwner", "branchName"].includes(k))) {
+        return send(res, 200, { errors: [{ message: "Invalid CommittableBranch: repositoryNameWithOwner and branchName must be passed" }] });
+      }
       const repo = state.repos.get(input.branch.repositoryNameWithOwner);
-      const branch = input.branch.refName.replace(/^refs\/heads\//, "");
+      const branch = input.branch.branchName;
       if (!repo || !repo.refs.has(branch)) return send(res, 200, { errors: [{ message: "Branch not found" }] });
       const deletions = input.fileChanges?.deletions;
       if (!Array.isArray(deletions) || deletions.length !== 1 || input.fileChanges.additions) {

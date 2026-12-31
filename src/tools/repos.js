@@ -478,7 +478,7 @@ export const repoTools = [
         "mutation DeleteFile($input: CreateCommitOnBranchInput!) { createCommitOnBranch(input: $input) { commit { oid url } } }",
         {
           input: {
-            branch: { repositoryNameWithOwner: fullName, refName: "refs/heads/" + branch },
+            branch: { repositoryNameWithOwner: fullName, branchName: branch },
             expectedHeadOid: expectedHead,
             message: { headline, ...(body ? { body } : {}) },
             fileChanges: { deletions: [{ path: args.path }] },

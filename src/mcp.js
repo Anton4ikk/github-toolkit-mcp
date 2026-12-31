@@ -4,7 +4,7 @@ import { tools, callTool } from "./tools/index.js";
 export const SERVER_INFO = {
   name: "github-toolkit-mcp",
   title: "GitHub Toolkit MCP",
-  version: "2.2.0",
+  version: "2.2.1",
 };
 
 export const SUPPORTED_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
