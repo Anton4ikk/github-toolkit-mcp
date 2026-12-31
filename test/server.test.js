@@ -245,6 +245,7 @@ test("delete_file commits exactly one removal, never reads the blob, and preserv
   const writes = requests.filter(q => q.method !== "GET");
   assert.equal(writes.length, 1);
   assert.deepEqual(writes[0].body.variables.input.fileChanges, { deletions: [{ path: target }] });
+  assert.deepEqual(writes[0].body.variables.input.branch, { repositoryNameWithOwner: "Anton4ikk/" + repo, branchName: branch });
   assert.doesNotMatch(r.text, /private placeholder/);
 });
 
