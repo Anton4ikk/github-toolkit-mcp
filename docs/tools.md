@@ -1,17 +1,17 @@
-# Tool Reference (102 Tools)
+# Tool Reference (103 Tools)
 
-All 102 tools are exposed identically across local `stdio`, Cloudflare Workers, and the Linux VPS Node.js HTTP server.
+All 103 tools are exposed identically across local `stdio`, Cloudflare Workers, and the Linux VPS Node.js HTTP server.
 
 ## Built-in safety defaults
 
 * **Reads** work on any public or private repository your `GITHUB_TOKEN` can access.
 * **Writes** are restricted to repositories owned by the authenticated GitHub account.
-* **Merges, administration writes and App access changes** require `confirm: true`; changes to existing rules/protection and PR policy also require a fresh snapshot.
+* **File deletion, merges, administration writes and App access changes** require `confirm: true`; changes to existing rules/protection and PR policy also require a fresh snapshot.
 * **No destructive footguns:** there are no tools to delete repositories or force push.
 
 ---
 
-## Repositories and Git (20)
+## Repositories and Git (21)
 
 | Tool | Access | Description |
 | --- | --- | --- |
@@ -27,6 +27,7 @@ All 102 tools are exposed identically across local `stdio`, Cloudflare Workers, 
 | `compare_commits` | read | Compare two commits, branches, or tags. |
 | `get_file_contents` | read | Read a file or list a directory in a repository. For a file it returns the content and the blob SHA. |
 | `create_or_update_file` | write | Create or replace one file and commit it to a branch. To replace an existing file, pass its current blob SHA from `get_file_contents` on the same branch. |
+| `delete_file` | write | Delete one existing regular file in a non-default branch with `confirm: true`, exact blob SHA and expected branch HEAD SHA. No history rewriting. |
 | `push_files` | write | Commit several files to a branch in a single commit using the Git Data API. Other files on the branch stay as they are, and branch updates are never forced. |
 | `get_git_tree` | read | Get a git tree by branch, tag, commit SHA, or tree SHA. |
 | `list_tags` | read | List tags in a repository. |
@@ -38,7 +39,11 @@ All 102 tools are exposed identically across local `stdio`, Cloudflare Workers, 
 
 ---
 
-Both commit tools need [additional token permission](configuration.md#github-token-permissions) when writing files under `.github/workflows/`: **Workflows: Read and write** in a fine-grained PAT, or the `workflow` scope in a classic PAT.
+All file mutation tools need [additional token permission](configuration.md#github-token-permissions) when writing files under `.github/workflows/`: **Workflows: Read and write** in a fine-grained PAT, or the `workflow` scope in a classic PAT.
+
+### Delete a file safely
+
+Read `get_branch` for the target branch HEAD and `get_git_tree` for the exact file's blob SHA (no need to expose contents). Then call `delete_file` with that branch, path, both SHAs, a commit message and `confirm: true` **only after the owner approves**. The server verifies the owned personal repository, refuses its default branch or an incomplete tree, and checks that the path is a regular file. GitHub's GraphQL `createCommitOnBranch` commits one deletion atomically against `expectedHeadOid`. If HEAD is stale, reread and review before retrying. It never force-pushes, deletes a directory, or touches the repository's history. A deletion does not remove previously committed secrets from history; rotate exposed credentials separately. See [GitHub's mutation reference](https://docs.github.com/en/graphql/reference/commits#createcommitonbranch).
 
 ## Pull requests and reviews (18)
 

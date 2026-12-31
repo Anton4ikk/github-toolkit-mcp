@@ -96,12 +96,13 @@ test("ping", async () => {
 test("tools/list exposes the full toolkit without repository deletion or force push", async () => {
   const res = await request("tools/list");
   const names = res.result.tools.map((t) => t.name);
-  assert.equal(names.length, 102);
+  assert.equal(names.length, 103);
   for (const expected of [
     "get_me",
     "get_ci_failure_summary",
     "create_branch",
     "create_or_update_file",
+    "delete_file",
     "create_repository",
     "get_file_contents",
     "get_repository",
@@ -216,6 +217,112 @@ test("create_or_update_file requires the sha to replace a file, then updates it"
   const ok = await call("create_or_update_file", { repo: "antonbazhenov", branch: "fix/getsert-trainer", path: "notes/todo.txt", content: "two\n", message: "Update notes", sha: cur.value.sha });
   assert.equal(ok.isError, false, ok.text);
   assert.equal(mock.filesOn("Anton4ikk", "antonbazhenov", "fix/getsert-trainer")["notes/todo.txt"], "two\n");
+});
+
+test("delete_file commits exactly one removal, never reads the blob, and preserves main and sibling files", async () => {
+  const repo = "delete-test";
+  const branch = "fix/remove-generated";
+  const target = "nginx/generated.conf";
+  const state = mock.addRepo("Anton4ikk", repo, {
+    files: { [target]: "private placeholder", "nginx/template.conf": "template", "README.md": "keep" },
+    branches: ["main", branch],
+  });
+  const expected_head_sha = state.refs.get(branch);
+  const sha = state.trees.get(state.commits.get(expected_head_sha).tree).get(target).sha;
+  const before = mock.state.requests.length;
+  const r = await call("delete_file", {
+    repo, branch, path: target, sha, expected_head_sha,
+    message: "Stop tracking rendered config\n\nPreserve the live config", confirm: true,
+  });
+  assert.equal(r.isError, false, r.text);
+  assert.equal(r.value.parent_sha, expected_head_sha);
+  assert.equal(r.value.deleted_blob_sha, sha);
+  assert.deepEqual(mock.filesOn("Anton4ikk", repo, branch), { "nginx/template.conf": "template", "README.md": "keep" });
+  assert.equal(mock.filesOn("Anton4ikk", repo, "main")[target], "private placeholder");
+  assert.deepEqual(state.commits.get(r.value.commit_sha).parents, [expected_head_sha]);
+  const requests = mock.state.requests.slice(before);
+  assert.ok(requests.every(q => !q.path.includes("/contents/") && !q.path.includes("/git/blobs/")));
+  const writes = requests.filter(q => q.method !== "GET");
+  assert.equal(writes.length, 1);
+  assert.deepEqual(writes[0].body.variables.input.fileChanges, { deletions: [{ path: target }] });
+  assert.doesNotMatch(r.text, /private placeholder/);
+});
+
+test("delete_file requires explicit confirmation, owned repository, non-default branch and fresh exact identifiers", async () => {
+  const repo = "delete-refusals";
+  const branch = "fix/one";
+  const state = mock.addRepo("Anton4ikk", repo, {
+    files: { "dir/a.txt": "a", "dir/b.txt": "b", "link": "dir/a.txt", "module": "s" },
+    branches: ["main", branch],
+  });
+  const expected_head_sha = state.refs.get(branch);
+  const tree = state.trees.get(state.commits.get(expected_head_sha).tree);
+  const sha = tree.get("dir/a.txt").sha;
+  tree.get("link").mode = "120000";
+  tree.get("module").type = "commit";
+  tree.get("module").mode = "160000";
+  const args = { repo, branch, path: "dir/a.txt", sha, expected_head_sha, message: "Remove file", confirm: true };
+  for (const [overrides, pattern] of [
+    [{ confirm: false }, /confirm: true/],
+    [{ confirm: "true" }, /confirm: true/],
+    [{ owner: "someone-else" }, /only writes to repositories owned/],
+    [{ branch: "main" }, /default branch/],
+    [{ branch: "missing" }, /Branch does not exist/],
+    [{ branch: "refs/heads/main" }, /unqualified/],
+    [{ sha: "x" }, /sha must be/],
+    [{ expected_head_sha: "1".repeat(40) }, /HEAD changed/],
+    [{ sha: "1".repeat(40) }, /blob SHA changed/],
+    [{ path: "../outside" }, /relative|segments/],
+    [{ path: "dir" }, /regular file/],
+    [{ path: "missing.txt" }, /regular file/],
+    [{ path: "link", sha: tree.get("link").sha }, /regular file/],
+    [{ path: "module", sha: tree.get("module").sha }, /regular file/],
+  ]) {
+    const n = mock.state.requests.length;
+    const r = await call("delete_file", { ...args, ...overrides });
+    assert.equal(r.isError, true, r.text);
+    assert.match(r.text, pattern);
+    assert.ok(mock.state.requests.slice(n).every(q => q.method === "GET"));
+    assert.equal(state.refs.get(branch), expected_head_sha);
+  }
+  mock.state.truncateTrees = true;
+  try {
+    const r = await call("delete_file", args);
+    assert.equal(r.isError, true);
+    assert.match(r.text, /Tree is incomplete/);
+  } finally { mock.state.truncateTrees = false; }
+  assert.equal(state.refs.get(branch), expected_head_sha);
+});
+
+test("delete_file atomically refuses a concurrently advanced branch without deleting the file", async () => {
+  const repo = "delete-race";
+  const branch = "fix/race";
+  const state = mock.addRepo("Anton4ikk", repo, { files: { "a.txt": "preserve" }, branches: ["main", branch] });
+  const expected_head_sha = state.refs.get(branch);
+  const sha = state.trees.get(state.commits.get(expected_head_sha).tree).get("a.txt").sha;
+  mock.state.advanceBeforeDelete = true;
+  const r = await call("delete_file", { repo, branch, path: "a.txt", sha, expected_head_sha, message: "Remove", confirm: true });
+  assert.equal(r.isError, true);
+  assert.match(r.text, /Expected head oid does not match/);
+  assert.notEqual(state.refs.get(branch), expected_head_sha);
+  assert.equal(mock.filesOn("Anton4ikk", repo, branch)["a.txt"], "preserve");
+});
+
+test("delete_file reports workflow permission refusal without deleting anything", async () => {
+  const repo = "delete-workflow";
+  const branch = "fix/workflow";
+  const path = ".github/workflows/ci.yml";
+  const state = mock.addRepo("Anton4ikk", repo, { files: { [path]: "name: keep" }, branches: ["main", branch] });
+  const expected_head_sha = state.refs.get(branch);
+  const sha = state.trees.get(state.commits.get(expected_head_sha).tree).get(path).sha;
+  mock.state.denyWorkflowWrites = true;
+  try {
+    const r = await call("delete_file", { repo, branch, path, sha, expected_head_sha, message: "Remove", confirm: true });
+    assert.equal(r.isError, true);
+    assert.match(r.text, /Contents and Workflows/);
+    assert.equal(state.refs.get(branch), expected_head_sha);
+    assert.equal(mock.filesOn("Anton4ikk", repo, branch)[path], "name: keep");
+  } finally { mock.state.denyWorkflowWrites = false; }
 });
 
 test("workflow permission denials explain how to grant the missing scope for both commit tools", async () => {

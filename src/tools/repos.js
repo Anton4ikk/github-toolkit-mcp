@@ -406,6 +406,93 @@ export const repoTools = [
     },
   },
   {
+    name: "delete_file",
+    description:
+      "Delete one existing regular file in a new commit on an owned repository's non-default branch. Requires confirm: true, the current file blob SHA from get_git_tree, and the expected branch HEAD SHA from get_branch. Refuses stale state, directories, symlinks, submodules, and default branches. Does not read file contents or erase Git history.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        owner: OWNER_PROP,
+        repo: REPO_PROP,
+        path: { type: "string", description: "Exact relative path of one regular file" },
+        branch: { type: "string", description: "Existing non-default branch to commit to" },
+        sha: { type: "string", pattern: "^[0-9a-fA-F]{40}$", description: "Expected file blob SHA from get_git_tree" },
+        expected_head_sha: { type: "string", pattern: "^[0-9a-fA-F]{40}$", description: "Expected branch HEAD SHA from get_branch" },
+        message: { type: "string", description: "Commit message" },
+        confirm: { type: "boolean", description: "Must be true after the owner has approved this exact deletion" },
+      },
+      required: ["repo", "path", "branch", "sha", "expected_head_sha", "message", "confirm"],
+      additionalProperties: false,
+    },
+    annotations: DESTRUCTIVE,
+    async run(client, args) {
+      if (args.confirm !== true) throw new InputError("delete_file requires confirm: true for the exact file and branch");
+      checkPath(args.path);
+      const branch = checkBranch(args.branch);
+      if (branch.startsWith("refs/")) throw new InputError("Use an unqualified branch name");
+      const message = checkNonEmpty(args.message, "message");
+      for (const key of ["sha", "expected_head_sha"]) {
+        if (typeof args[key] !== "string" || !/^[0-9a-f]{40}$/i.test(args[key])) {
+          throw new InputError(key + " must be a 40 character Git SHA");
+        }
+      }
+      const blobSha = args.sha.toLowerCase();
+      const expectedHead = args.expected_head_sha.toLowerCase();
+      const { owner, repo, root } = await resolveRepo(client, args, { write: true });
+      const fullName = owner + "/" + repo;
+      async function verifyRepository() {
+        const info = await client.request("GET", root);
+        if (info?.owner?.type !== "User" || info.owner.login?.toLowerCase() !== owner.toLowerCase() ||
+            info.full_name?.toLowerCase() !== fullName.toLowerCase() || typeof info.default_branch !== "string" ||
+            !info.default_branch) {
+          throw new InputError("Could not verify the owned personal repository and its default branch");
+        }
+        if (branch.toLowerCase() === info.default_branch.toLowerCase()) {
+          throw new InputError("delete_file refuses the default branch. Delete in a separate branch and open a PR.");
+        }
+        return info.default_branch;
+      }
+      await verifyRepository();
+      const head = await getBranchHead(client, root, branch);
+      if (!head || head.object?.type !== "commit") throw new InputError("Branch does not exist or is not a commit");
+      if (head.object.sha !== expectedHead) throw new InputError("Branch HEAD changed. Read the branch and file tree again before approving deletion.");
+      const commit = await client.request("GET", root + "/git/commits/" + expectedHead);
+      const treeSha = commit?.tree?.sha;
+      if (typeof treeSha !== "string" || !/^[0-9a-f]{40}$/i.test(treeSha)) throw new InputError("Could not verify commit tree");
+      const tree = await client.request("GET", root + "/git/trees/" + treeSha, { query: { recursive: 1 } });
+      if (tree?.truncated !== false || !Array.isArray(tree.tree)) {
+        throw new InputError("Tree is incomplete. Refusing deletion without a complete file-type and SHA check.");
+      }
+      const entries = tree.tree.filter((entry) => entry.path === args.path);
+      if (entries.length !== 1 || entries[0].type !== "blob" || !["100644", "100755"].includes(entries[0].mode)) {
+        throw new InputError("Path must be exactly one existing regular file, not a directory, symlink or submodule");
+      }
+      if (entries[0].sha !== blobSha) throw new InputError("File blob SHA changed. Read get_git_tree again before approving deletion.");
+      // Recheck the target before committing. expectedHeadOid is GitHub's atomic
+      // branch-HEAD compare-and-swap, unlike a separate read followed by a force push.
+      await verifyRepository();
+      const lines = message.split(/\r?\n/);
+      const headline = checkNonEmpty(lines.shift(), "commit message headline");
+      const body = lines.join("\n");
+      const data = await client.graphql(
+        "mutation DeleteFile($input: CreateCommitOnBranchInput!) { createCommitOnBranch(input: $input) { commit { oid url } } }",
+        {
+          input: {
+            branch: { repositoryNameWithOwner: fullName, refName: "refs/heads/" + branch },
+            expectedHeadOid: expectedHead,
+            message: { headline, ...(body ? { body } : {}) },
+            fileChanges: { deletions: [{ path: args.path }] },
+          },
+        }
+      );
+      const result = data?.createCommitOnBranch?.commit;
+      if (!result || typeof result.oid !== "string" || !/^[0-9a-f]{40}$/i.test(result.oid)) {
+        throw new InputError("GitHub did not return a deletion commit. Check the branch before retrying.");
+      }
+      return { path: args.path, deleted_blob_sha: blobSha, branch, parent_sha: expectedHead, commit_sha: result.oid, commit_url: result.url };
+    },
+  },
+  {
     name: "push_files",
     description:
       "Commit several files to a branch in a single commit using the Git Data API. Other files on the branch stay as they are, and branch updates are never forced. Editing .github/workflows/ requires Workflows: Read and write on a fine-grained PAT, or the workflow scope on a classic PAT.",

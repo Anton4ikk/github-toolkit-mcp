@@ -12,6 +12,8 @@ export function createMockGitHub({ token = "test-token", login = "Anton4ikk" } =
     unauthorized: 0,
     conflictOnRef: null,
     denyWorkflowWrites: false,
+    advanceBeforeDelete: false,
+    truncateTrees: false,
     denyWorkflowToggle: false,
     denyRerun: false,
     denyInstallationRepoWrite: false,
@@ -140,6 +142,35 @@ export function createMockGitHub({ token = "test-token", login = "Anton4ikk" } =
           return send(res, 204);
         }
       }
+    }
+
+    if (p === "/graphql" && req.method === "POST" && body?.query?.includes("createCommitOnBranch")) {
+      const input = body.variables.input;
+      const repo = state.repos.get(input.branch.repositoryNameWithOwner);
+      const branch = input.branch.refName.replace(/^refs\/heads\//, "");
+      if (!repo || !repo.refs.has(branch)) return send(res, 200, { errors: [{ message: "Branch not found" }] });
+      const deletions = input.fileChanges?.deletions;
+      if (!Array.isArray(deletions) || deletions.length !== 1 || input.fileChanges.additions) {
+        return send(res, 200, { errors: [{ message: "Expected exactly one deletion" }] });
+      }
+      const path = deletions[0].path;
+      if (state.denyWorkflowWrites && path.startsWith(".github/workflows/")) {
+        return send(res, 200, { errors: [{ type: "FORBIDDEN", message: "Resource not accessible by personal access token" }] });
+      }
+      if (state.advanceBeforeDelete) {
+        const previous = repo.refs.get(branch);
+        const competing = storeCommit(repo, repo.commits.get(previous).tree, [previous], "Concurrent commit");
+        repo.refs.set(branch, competing);
+        state.advanceBeforeDelete = false;
+      }
+      const parent = repo.refs.get(branch);
+      if (parent !== input.expectedHeadOid) return send(res, 200, { errors: [{ type: "STALE_DATA", message: "Expected head oid does not match" }] });
+      const tree = new Map(treeOfBranch(repo, branch));
+      if (!tree.has(path)) return send(res, 200, { errors: [{ message: "File not found" }] });
+      tree.delete(path);
+      const commit = storeCommit(repo, storeTree(repo, tree), [parent], [input.message.headline, input.message.body].filter(Boolean).join("\n"));
+      repo.refs.set(branch, commit);
+      return send(res, 200, { data: { createCommitOnBranch: { commit: { oid: commit, url: "https://github.com/" + repo.owner + "/" + repo.name + "/commit/" + commit } } } });
     }
 
     if (p === "/user/repos" && req.method === "POST") {
@@ -493,7 +524,7 @@ export function createMockGitHub({ token = "test-token", login = "Anton4ikk" } =
         if (rest[1] === "trees" && req.method === "GET") {
           const t = repo.trees.get(rest[2]);
           if (!t) return send(res, 404, { message: "Not Found" });
-          return send(res, 200, { sha: rest[2], truncated: false, tree: [...t].map(([path, e]) => ({ path, ...e })) });
+          return send(res, 200, { sha: rest[2], truncated: state.truncateTrees, tree: [...t].map(([path, e]) => ({ path, ...e })) });
         }
         if (rest[1] === "trees" && req.method === "POST") {
           if (state.denyWorkflowWrites && body.tree.some((entry) => entry.path.startsWith(".github/workflows/"))) {

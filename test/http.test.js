@@ -120,7 +120,7 @@ test("http server handles initialize, notifications, tools/list, and tool calls"
   });
   assert.equal(listRes.status, 200);
   const listBody = await listRes.json();
-  assert.equal(listBody.result.tools.length, 102);
+  assert.equal(listBody.result.tools.length, 103);
 
   const meRes = await fetch(baseUrl + "/mcp", {
     method: "POST",
@@ -232,4 +232,27 @@ test("http CLI starts, serves requests, and exits cleanly on SIGTERM", async () 
   child.kill("SIGTERM");
   const exitCode = await new Promise((resolve) => child.on("close", resolve));
   assert.equal(exitCode, 0);
+});
+
+test("remote HTTP delete_file rejects default branch and commits a reviewed deletion on a feature branch", async () => {
+  const name = "http-delete";
+  const branch = "fix/cleanup";
+  const path = "generated.conf";
+  const repo = mock.addRepo("Anton4ikk", name, { files: { [path]: "test" }, branches: ["main", branch] });
+  const expected_head_sha = repo.refs.get(branch);
+  const sha = repo.trees.get(repo.commits.get(expected_head_sha).tree).get(path).sha;
+  const args = { repo: name, branch, path, sha, expected_head_sha, message: "Remove generated file", confirm: true };
+  const call = async (target) => {
+    const res = await fetch(baseUrl + "/mcp", {
+      method: "POST",
+      headers: { Authorization: "Bearer " + ACCESS_TOKEN, "Content-Type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 44, method: "tools/call", params: { name: "delete_file", arguments: { ...args, branch: target } } }),
+    });
+    assert.equal(res.status, 200);
+    return res.json();
+  };
+  assert.equal((await call("main")).result.isError, true);
+  assert.equal((await call(branch)).result.isError, undefined);
+  assert.equal(mock.filesOn("Anton4ikk", name, branch)[path], undefined);
+  assert.equal(mock.filesOn("Anton4ikk", name, "main")[path], "test");
 });

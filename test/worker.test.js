@@ -164,7 +164,7 @@ test("worker returns 202 with empty body for notifications", async () => {
   assert.equal(await res.text(), "");
 });
 
-test("worker returns all 102 tools from tools/list", async () => {
+test("worker returns all 103 tools from tools/list", async () => {
   const res = await worker.fetch(
     makeRequest("/mcp", {
       body: { jsonrpc: "2.0", id: 3, method: "tools/list" },
@@ -173,7 +173,7 @@ test("worker returns all 102 tools from tools/list", async () => {
   );
   assert.equal(res.status, 200);
   const body = await res.json();
-  assert.equal(body.result.tools.length, 102);
+  assert.equal(body.result.tools.length, 103);
 });
 
 test("worker executes tool calls against mock GitHub API and enforces write restrictions", async () => {
@@ -292,4 +292,28 @@ test("remote Worker administers rulesets across separate authenticated requests"
   const stale = await call("delete_ruleset", { repo, ruleset_id, expected_snapshot: read.value.snapshot, confirm: true });
   assert.equal(stale.error, true);
   assert.match(stale.value, /snapshot/);
+});
+
+test("remote Worker deletes a reviewed file by exact HEAD and blob without reading secrets", async () => {
+  const name = "worker-delete";
+  const branch = "fix/cleanup";
+  const path = "generated.conf";
+  const repo = mock.addRepo("Anton4ikk", name, {
+    files: { [path]: "private placeholder", "README.md": "keep" },
+    branches: ["main", branch],
+  });
+  const expected_head_sha = repo.refs.get(branch);
+  const sha = repo.trees.get(repo.commits.get(expected_head_sha).tree).get(path).sha;
+  const args = { repo: name, branch, path, sha, expected_head_sha, message: "Remove generated file", confirm: true };
+  const n = mock.state.requests.length;
+  const r = await worker.fetch(makeRequest("/mcp", {
+    body: { jsonrpc: "2.0", id: 21, method: "tools/call", params: { name: "delete_file", arguments: args } },
+  }), baseEnv());
+  assert.equal(r.status, 200);
+  const body = await r.json();
+  assert.equal(body.result.isError, undefined, JSON.stringify(body));
+  assert.equal(mock.filesOn("Anton4ikk", name, branch)[path], undefined);
+  assert.equal(mock.filesOn("Anton4ikk", name, "main")[path], "private placeholder");
+  assert.doesNotMatch(JSON.stringify(body), /private placeholder/);
+  assert.ok(mock.state.requests.slice(n).every(q => !q.path.includes("/contents/") && !q.path.includes("/git/blobs/")));
 });

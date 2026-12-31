@@ -1,5 +1,5 @@
 const API_VERSION = "2022-11-28";
-const USER_AGENT = "github-toolkit-mcp/2.1.1";
+const USER_AGENT = "github-toolkit-mcp/2.2.0";
 
 export class GitHubError extends Error {
   constructor(message, status, details) {
@@ -31,8 +31,11 @@ function writesWorkflow(method, path, body) {
   if (method === "PUT" && /^\/repos\/[^/]+\/[^/]+\/contents\/\.github\/workflows\//.test(path)) {
     return true;
   }
-  return method === "POST" && path.endsWith("/git/trees") &&
-    Array.isArray(body?.tree) && body.tree.some((entry) => entry.path?.startsWith(".github/workflows/"));
+  if (method === "POST" && path.endsWith("/git/trees") &&
+      Array.isArray(body?.tree) && body.tree.some((entry) => entry.path?.startsWith(".github/workflows/"))) return true;
+  return method === "POST" && path === "/graphql" &&
+    Array.isArray(body?.variables?.input?.fileChanges?.deletions) &&
+    body.variables.input.fileChanges.deletions.some((entry) => entry.path?.startsWith(".github/workflows/"));
 }
 
 function togglesWorkflow(method, path) {
@@ -139,7 +142,11 @@ export function createClient(env = globalThis.process?.env || {}) {
     const res = await request("POST", "/graphql", { body: { query, variables } });
     if (res && Array.isArray(res.errors) && res.errors.length > 0) {
       const msg = res.errors.map((e) => e.message).join("; ");
-      throw new GitHubError("GitHub GraphQL error: " + msg, 200, res.errors);
+      const denied = res.errors.some((e) => e.type === "FORBIDDEN" || /resource not accessible|permission|forbidden/i.test(e.message || ""));
+      const hint = denied && writesWorkflow("POST", "/graphql", { variables })
+        ? " For deleting .github/workflows/ files, check Contents and Workflows (both Read and write) on a fine-grained PAT, or workflow scope on a classic PAT."
+        : "";
+      throw new GitHubError("GitHub GraphQL error: " + msg + hint, 200, res.errors);
     }
     return res && res.data;
   }
