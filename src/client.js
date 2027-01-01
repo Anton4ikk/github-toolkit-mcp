@@ -1,5 +1,5 @@
 const API_VERSION = "2022-11-28";
-const USER_AGENT = "github-toolkit-mcp/2.2.1";
+const USER_AGENT = "github-toolkit-mcp/2.3.0";
 
 export class GitHubError extends Error {
   constructor(message, status, details) {
@@ -49,6 +49,10 @@ function rerunsWorkflow(method, path) {
 function administrationEndpoint(method, path) {
   if (method === "PATCH" && /^\/repos\/[^/]+\/[^/]+$/.test(path)) return true;
   return /^\/repos\/[^/]+\/[^/]+\/(?:rulesets(?:\/|$)|rules\/branches\/|branches\/[^/]+\/protection(?:\/|$)|collaborators\/[^/]+(?:\/|$)|invitations(?:\/|$))/.test(path);
+}
+
+function variableEndpoint(path) {
+  return /^\/repos\/[^/]+\/[^/]+\/actions\/variables(?:\/[^/]+)?$/.test(path);
 }
 
 function modifiesInstallationRepo(method, path) {
@@ -115,7 +119,10 @@ export function createClient(env = globalThis.process?.env || {}) {
       let hint = "";
       if (res.status === 401) hint = " The token is invalid, expired or revoked.";
       if (res.status === 403 && res.headers.get("x-ratelimit-remaining") === "0") hint = " The API rate limit is exhausted.";
-      else if (res.status === 403 && writesWorkflow(method, path, body)) {
+      else if (res.status === 403 && variableEndpoint(path)) {
+        const access = method === "GET" ? "Read (or Read and write)" : "Read and write";
+        hint = " For repository Actions variables, check GITHUB_TOKEN: a fine-grained PAT needs Variables (" + access + "); a classic PAT needs repo scope.";
+      } else if (res.status === 403 && writesWorkflow(method, path, body)) {
         hint = " For writes to .github/workflows/, check GITHUB_TOKEN: a fine-grained PAT needs Contents and Workflows (both Read and write); a classic PAT needs the workflow scope in addition to repository access.";
       } else if (res.status === 403 && togglesWorkflow(method, path)) {
         hint = " For enabling or disabling Actions workflows, check GITHUB_TOKEN: a fine-grained PAT needs Actions (Read and write); a classic PAT needs the repo scope.";
@@ -127,6 +134,11 @@ export function createClient(env = globalThis.process?.env || {}) {
         const access = method === "GET" ? "Read (or Read and write)" : "Read and write";
         hint = " Check repository ownership, the endpoint-specific GitHub token permissions (Administration: " + access + " for protection and access management), and plan eligibility (private repository branch rules and protection require Pro or Team). No plan or permission changes are made automatically.";
       } else if (res.status === 403) hint = " The token may lack the required permission for this repository.";
+      // Variable API errors can echo input values. Even though variables
+      // are not secrets, do not expose them from mutation/error responses.
+      if (variableEndpoint(path)) {
+        throw new GitHubError("GitHub API " + method + " " + path + " failed with " + res.status + "." + hint, res.status);
+      }
       throw new GitHubError("GitHub API " + method + " " + path + " failed with " + res.status + ": " + msg + extra + "." + hint, res.status, data);
     }
     if (raw) return text;

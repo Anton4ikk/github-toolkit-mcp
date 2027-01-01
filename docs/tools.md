@@ -1,12 +1,12 @@
-# Tool Reference (103 Tools)
+# Tool Reference (107 Tools)
 
-All 103 tools are exposed identically across local `stdio`, Cloudflare Workers, and the Linux VPS Node.js HTTP server.
+All 107 tools are exposed identically across local `stdio`, Cloudflare Workers, and the Linux VPS Node.js HTTP server.
 
 ## Built-in safety defaults
 
 * **Reads** work on any public or private repository your `GITHUB_TOKEN` can access.
 * **Writes** are restricted to repositories owned by the authenticated GitHub account.
-* **File deletion, merges, administration writes and App access changes** require `confirm: true`; changes to existing rules/protection and PR policy also require a fresh snapshot.
+* **File deletion, merges, administration writes, App access changes and Actions variable writes** require `confirm: true`; changes to existing rules/protection, PR policy, and Actions variables also require a fresh snapshot.
 * **No destructive footguns:** there are no tools to delete repositories or force push.
 
 ---
@@ -93,7 +93,7 @@ Read `get_branch` for the target branch HEAD and `get_git_tree` for the exact fi
 
 ---
 
-## Actions and statuses (14)
+## Actions and statuses (18)
 
 | Tool | Access | Description |
 | --- | --- | --- |
@@ -111,6 +111,19 @@ Read `get_branch` for the target branch HEAD and `get_git_tree` for the exact fi
 | `get_ci_failure_summary` | read | Start here for a CI failure: failed step, job link, and a short error excerpt. Takes `run_id` or `job_id`. |
 | `rerun_failed_jobs` | write | Re-run only the failed jobs of a completed workflow run as a new attempt; refuses runs still in progress or without failures. Optional `enable_debug_logging`. |
 | `get_job_logs` | read | Get plain-text logs for a workflow job, or for failed jobs in a workflow run. |
+| `list_repository_variables` | read | List names and timestamps of repository Actions variables; no values. |
+| `get_repository_variable` | read | Read one variable's metadata and snapshot; `include_value: true` explicitly includes its non-secret value. |
+| `create_repository_variable` | write | Create a new variable in an owned personal repository only. Requires `confirm: true`; refuses existing names. |
+| `update_repository_variable` | write | Change an existing variable's value (no rename). Requires `confirm: true` and current `expected_snapshot`; verifies readback. |
+
+These four tools manage **repository-level GitHub Actions Variables only**, not Secrets, organization variables, environment-level variables or runtime shell environment variables. Values are not secret or encrypted by this interface. Names are case-insensitive, normalized to uppercase, limited by the Toolkit to 100 characters, and cannot start with a digit or `GITHUB_`. Values are UTF-8 strings up to 48 KiB. No delete tool is provided. Write responses and error messages do not echo variable values.
+
+Example, using synthetic non-secret data:
+1. `create_repository_variable({repo: "my-repo", name: "APP_REGION", value: "eu", confirm: true})` (after reviewing the exact change).
+2. `get_repository_variable({repo: "my-repo", name: "APP_REGION", include_value: true})` returns the value and snapshot.
+3. `update_repository_variable({repo: "my-repo", name: "APP_REGION", value: "us", expected_snapshot: "<current snapshot>", confirm: true})` (after reviewing the exact change).
+
+Updates re-read and compare the snapshot before writing. A concurrent change between the read and PATCH is still possible because GitHub provides no atomic compare-and-set for this endpoint. Successful writes verify the exact value by readback and return metadata plus the new snapshot; if the readback fails or differs, inspect the current variable before retrying. Changing a variable does not commit code or trigger a workflow. Environment variables of the same name can take precedence, so check the workflow's selected environment before relying on a repository variable.
 
 ---
 
