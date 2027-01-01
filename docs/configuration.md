@@ -24,7 +24,7 @@ A **fine-grained personal access token** is recommended so you can scope access 
 | **Pull requests** | Read and write | Reading, creating, updating, reviewing, and merging PRs |
 | **Issues** | Read and write | Reading, creating, updating, commenting on issues, labels, and sub-issues |
 | **Discussions** | Read and write | Reading and participating in GraphQL Discussions |
-| **Actions** | Read (or Read and write) | Listing workflows, runs, jobs, and downloading job logs; grant **Read and write** to use `disable_workflow`, `enable_workflow` and `rerun_failed_jobs` |
+| **Actions** | Read (or Read and write) | Listing workflows, runs, jobs, and downloading job logs; grant **Read and write** to use `disable_workflow`, `enable_workflow`, `rerun_failed_jobs` and `dispatch_workflow` |
 | **Variables** | Read (or Read and write) (optional) | Repository-level Actions Variables: listing/reading requires Read; creating/updating requires Read and write. Separate from Actions, Workflows, Environments and Secrets permissions. |
 | **GitHub App installation repository access** | Read and write (optional) | Listing user installations/repositories and adding or removing a repository from a `selected`-repo GitHub App installation (classic PATs use the `repo` scope) |
 | **Workflows** | Read and write (optional) | Creating, updating, or deleting files under `.github/workflows/` with `create_or_update_file`, `push_files`, or `delete_file`; grant alongside **Contents: Read and write** only on repositories that need workflow edits |
@@ -59,7 +59,7 @@ For Pro/Team eligibility and a safe setup sequence, see [repository administrati
 ### Tool-level safety guardrails
 
 * **Owner-scoped writes:** Every write tool checks the authenticated user login from GitHub (`get_me`) and refuses to modify repositories owned by any other user or organization.
-* **Explicit confirmation:** merges, all repository administration writes, all Actions variable writes, and both addition and removal of App repository access reject requests unless `confirm: true` is passed. Administrators must review the exact change. Ruleset and legacy protection updates/deletion and Actions variable updates use a current snapshot; this detects changes observed before the write, but is not an atomic GitHub compare-and-set.
+* **Explicit confirmation:** merges, all repository administration writes, all Actions variable writes, manual workflow dispatches, and both addition and removal of App repository access reject requests unless `confirm: true` is passed. Administrators must review the exact change. Ruleset and legacy protection updates/deletion and Actions variable updates use a current snapshot; this detects changes observed before the write, but is not an atomic GitHub compare-and-set.
 * **Scope:** administration writes verify the actual personal repository owner. App access changes verify both installation account and repository ID. The server cannot distinguish a human from an assistant using the same owner PAT.
 * **No destructive repository tools:** There are no tools to delete repositories, delete branches, or force push.
 * **Input validation:** File paths reject traversal segments (`..`) and invalid branch refs before calling GitHub.
@@ -75,3 +75,5 @@ Both remote HTTP setups are designed for single-user personal use (one `GITHUB_T
 * [Cloudflare Workers setup](cloudflare-workers.md)
 * [Linux VPS setup](linux-vps.md)
 * [Tool reference](tools.md)
+
+**Manual workflow dispatch.** Grant repository **Actions: Read and write** and keep **Contents: Read** for the selected repository (used to verify the target ref). Classic PATs require `repo`. No additional Workflows or Secrets permissions are necessary to trigger an existing workflow. See [GitHub REST API](https://docs.github.com/en/rest/actions/workflows#create-a-workflow-dispatch-event).

@@ -1,12 +1,12 @@
-# Tool Reference (107 Tools)
+# Tool Reference (108 Tools)
 
-All 107 tools are exposed identically across local `stdio`, Cloudflare Workers, and the Linux VPS Node.js HTTP server.
+All 108 tools are exposed identically across local `stdio`, Cloudflare Workers, and the Linux VPS Node.js HTTP server.
 
 ## Built-in safety defaults
 
 * **Reads** work on any public or private repository your `GITHUB_TOKEN` can access.
 * **Writes** are restricted to repositories owned by the authenticated GitHub account.
-* **File deletion, merges, administration writes, App access changes and Actions variable writes** require `confirm: true`; changes to existing rules/protection, PR policy, and Actions variables also require a fresh snapshot.
+* **File deletion, merges, administration writes, App access changes, Actions variable writes and manual workflow dispatches** require `confirm: true`; changes to existing rules/protection, PR policy, and Actions variables also require a fresh snapshot.
 * **No destructive footguns:** there are no tools to delete repositories or force push.
 
 ---
@@ -109,6 +109,7 @@ Read `get_branch` for the target branch HEAD and `get_git_tree` for the exact fi
 | `list_workflow_run_jobs` | read | List jobs for a workflow run. |
 | `get_job` | read | Get details of a workflow job. |
 | `get_ci_failure_summary` | read | Start here for a CI failure: failed step, job link, and a short error excerpt. Takes `run_id` or `job_id`. |
+| `dispatch_workflow` | write | Manually trigger an active workflow on an owned personal repository. Requires explicit approval and reviewed ref SHA; optional non-secret scalar inputs. |
 | `rerun_failed_jobs` | write | Re-run only the failed jobs of a completed workflow run as a new attempt; refuses runs still in progress or without failures. Optional `enable_debug_logging`. |
 | `get_job_logs` | read | Get plain-text logs for a workflow job, or for failed jobs in a workflow run. |
 | `list_repository_variables` | read | List names and timestamps of repository Actions variables; no values. |
@@ -194,3 +195,10 @@ All writes in this category require an owned personal repository and `confirm: t
 * [Project overview](../README.md)
 * [Installation overview](../INSTALL.md)
 * [Configuration and security](configuration.md)
+
+### Manual Run workflow
+
+1. Read `list_workflows`, review the workflow file and target branch commit with `get_branch` (or read the exact lightweight tag). Only workflows configured for `workflow_dispatch` can be launched; GitHub enforces this and input schemas.
+2. Have the owner approve the exact workflow, target ref, commit SHA and inputs; runs can use paid minutes or deploy production. Do not place secrets in inputs.
+3. Call `dispatch_workflow({repo: "my-repo", workflow_id: "deploy.yml", ref: "main", expected_head_sha: "<reviewed 40-character SHA>", confirm: true})`. An active workflow and exact unambiguous branch or lightweight tag are checked first. Annotated tags are not supported. Contents: Read is needed for ref checks in addition to Actions: Read and write. Inputs accept up to 25 scalar values and 65,535 UTF-8 bytes; omitted inputs preserve defaults.
+4. A successful response means GitHub accepted the dispatch, not that jobs passed. The tool requests run details with API version 2026-03-10; when a run ID is returned, use `get_workflow_run`. If no ID is returned, inspect `list_workflow_runs`. GitHub dispatch is not atomic with the preceding ref check: the ref can still move in the interval. Use protected refs and review the resulting run SHA. There is no idempotency key or quota reservation. A transport or server failure may mean GitHub already accepted the request; check runs before any further dispatch. The tool never automatically retries requests.

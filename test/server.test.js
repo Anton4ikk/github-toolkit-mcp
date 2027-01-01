@@ -96,7 +96,7 @@ test("ping", async () => {
 test("tools/list exposes the full toolkit without repository deletion or force push", async () => {
   const res = await request("tools/list");
   const names = res.result.tools.map((t) => t.name);
-  assert.equal(names.length, 107);
+  assert.equal(names.length, 108);
   for (const expected of [
     "get_me",
     "get_ci_failure_summary",
@@ -123,6 +123,7 @@ test("tools/list exposes the full toolkit without repository deletion or force p
     "disable_workflow",
     "enable_workflow",
     "rerun_failed_jobs",
+    "dispatch_workflow",
     "list_repository_variables",
     "get_repository_variable",
     "create_repository_variable",
@@ -1084,4 +1085,44 @@ test("repository Actions variable write readback mismatch does not report succes
     assert.ok(!result.text.includes("expected text"));
     assert.ok(!result.text.includes("different value"));
   } finally { mock.state.variableReadbackMismatch = false; }
+});
+
+test("dispatch_workflow checks approval, ownership, active state, exact ref and inputs; never leaks or retries", async () => {
+  const repository = mock.addRepo("Anton4ikk", "workflow-dispatch-test", { files: { "README.md": "test" } });
+  const wf = { id: 123, state: "active" };
+  repository.workflows.set("123", wf);
+  const args = { repo: repository.name, workflow_id: 123, ref: "main", expected_head_sha: repository.refs.get("main"), confirm: true, inputs: { text: "private-demo", amount: 5, dry_run: true } };
+  const writes = () => mock.state.requests.filter(r => r.method === "POST" && r.path.endsWith("/dispatches")).length;
+  const before = writes();
+  for (const invalid of [{ confirm: false }, { expected_head_sha: "a".repeat(40) }, { ref: "missing" }, { owner: "someone-else" }, { workflow_id: "../foo" }, { inputs: { nested: {} } }, { inputs: { text: "x".repeat(65536) } }, { unexpected: true }]) {
+    const bad = await call("dispatch_workflow", { ...args, ...invalid });
+    assert.equal(bad.isError, true, bad.text);
+  }
+  wf.state = "disabled_manually";
+  assert.equal((await call("dispatch_workflow", args)).isError, true);
+  wf.state = "active";
+  assert.equal(writes(), before);
+  try {
+    const ok = await call("dispatch_workflow", args);
+    assert.equal(ok.isError, false, ok.text);
+    assert.equal(ok.value.run_id, 4321);
+    assert.equal(ok.value.verified_head_sha, args.expected_head_sha);
+    assert.equal(ok.text.includes("private-demo"), false);
+    assert.deepEqual(wf.dispatches, [{ ref: "main", inputs: args.inputs, return_run_details: true }]);
+    mock.state.dispatchMode = 204;
+    const accepted = await call("dispatch_workflow", { ...args, inputs: undefined });
+    assert.equal(accepted.isError, false, accepted.text);
+    assert.equal(accepted.value.run_id, null);
+    assert.equal(accepted.value.status, "accepted_without_run_id");
+    assert.deepEqual(wf.dispatches[1], { ref: "main", return_run_details: true });
+    for (const mode of [403, 503]) {
+      mock.state.dispatchMode = mode;
+      const count = writes();
+      const error = await call("dispatch_workflow", args);
+      assert.equal(error.isError, true);
+      assert.equal(error.text.includes("private-demo"), false);
+      assert.match(error.text, mode === 403 ? /Actions \(Read and write\)/ : /outcome is uncertain/);
+      assert.equal(writes(), count + 1);
+    }
+  } finally { mock.state.dispatchMode = 200; }
 });

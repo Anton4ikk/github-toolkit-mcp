@@ -16,6 +16,7 @@ export function createMockGitHub({ token = "test-token", login = "Anton4ikk" } =
     truncateTrees: false,
     denyWorkflowToggle: false,
     denyRerun: false,
+    dispatchMode: 200,
     denyInstallationRepoWrite: false,
     denyAdministration: false,
     denyVariableWrite: false,
@@ -504,6 +505,17 @@ export function createMockGitHub({ token = "test-token", login = "Anton4ikk" } =
         return send(res, 201, {});
       }
 
+      if (rest[0] === "actions" && rest[1] === "workflows" && rest.length === 3 && req.method === "GET") {
+        const wf = repo.workflows.get(rest[2]);
+        return wf ? send(res, 200, wf) : send(res, 404, { message: "Not Found" });
+      }
+      if (rest[0] === "actions" && rest[1] === "workflows" && rest[3] === "dispatches" && req.method === "POST") {
+        const wf = repo.workflows.get(rest[2]);
+        if (!wf) return send(res, 404, { message: "Not Found" });
+        if (state.dispatchMode === 403 || state.dispatchMode === 503) return send(res, state.dispatchMode, { message: JSON.stringify(body) });
+        wf.dispatches = [...(wf.dispatches || []), body];
+        return send(res, state.dispatchMode, state.dispatchMode === 204 ? undefined : { workflow_run_id: 4321, ignored: body.inputs });
+      }
       if (rest[0] === "actions" && rest[1] === "workflows" && rest.length === 4 && req.method === "PUT" && (rest[3] === "disable" || rest[3] === "enable")) {
         if (state.denyWorkflowToggle) {
           return send(res, 403, { message: "Resource not accessible by personal access token" });

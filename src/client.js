@@ -1,5 +1,5 @@
 const API_VERSION = "2022-11-28";
-const USER_AGENT = "github-toolkit-mcp/2.3.0";
+const USER_AGENT = "github-toolkit-mcp/2.4.0";
 
 export class GitHubError extends Error {
   constructor(message, status, details) {
@@ -42,6 +42,10 @@ function togglesWorkflow(method, path) {
   return method === "PUT" && /^\/repos\/[^/]+\/[^/]+\/actions\/workflows\/[^/]+\/(disable|enable)$/.test(path);
 }
 
+function dispatchEndpoint(method, path) {
+  return method === "POST" && /^\/repos\/[^/]+\/[^/]+\/actions\/workflows\/[^/]+\/dispatches$/.test(path);
+}
+
 function rerunsWorkflow(method, path) {
   return method === "POST" && /^\/repos\/[^/]+\/[^/]+\/actions\/runs\/\d+\/rerun-failed-jobs$/.test(path);
 }
@@ -71,7 +75,7 @@ export function createClient(env = globalThis.process?.env || {}) {
     return value;
   }
 
-  async function request(method, path, { body, query, allow404 = false, accept, raw = false } = {}) {
+  async function request(method, path, { body, query, allow404 = false, accept, raw = false, apiVersion = API_VERSION } = {}) {
     const url = new URL(base + path);
     if (query) {
       for (const [k, v] of Object.entries(query)) {
@@ -85,7 +89,7 @@ export function createClient(env = globalThis.process?.env || {}) {
         headers: {
           Accept: accept || "application/vnd.github+json",
           Authorization: "Bearer " + token(),
-          "X-GitHub-Api-Version": API_VERSION,
+          "X-GitHub-Api-Version": apiVersion,
           "User-Agent": USER_AGENT,
           ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
         },
@@ -126,6 +130,8 @@ export function createClient(env = globalThis.process?.env || {}) {
         hint = " For writes to .github/workflows/, check GITHUB_TOKEN: a fine-grained PAT needs Contents and Workflows (both Read and write); a classic PAT needs the workflow scope in addition to repository access.";
       } else if (res.status === 403 && togglesWorkflow(method, path)) {
         hint = " For enabling or disabling Actions workflows, check GITHUB_TOKEN: a fine-grained PAT needs Actions (Read and write); a classic PAT needs the repo scope.";
+      } else if (res.status === 403 && dispatchEndpoint(method, path)) {
+        hint = " For manually dispatching workflows, check GITHUB_TOKEN: a fine-grained PAT needs Actions (Read and write); a classic PAT needs the repo scope.";
       } else if (res.status === 403 && rerunsWorkflow(method, path)) {
         hint = " For re-running failed jobs, check GITHUB_TOKEN: a fine-grained PAT needs Actions (Read and write); a classic PAT needs the repo scope.";
       } else if (res.status === 403 && modifiesInstallationRepo(method, path)) {
@@ -136,7 +142,7 @@ export function createClient(env = globalThis.process?.env || {}) {
       } else if (res.status === 403) hint = " The token may lack the required permission for this repository.";
       // Variable API errors can echo input values. Even though variables
       // are not secrets, do not expose them from mutation/error responses.
-      if (variableEndpoint(path)) {
+      if (variableEndpoint(path) || dispatchEndpoint(method, path)) {
         throw new GitHubError("GitHub API " + method + " " + path + " failed with " + res.status + "." + hint, res.status);
       }
       throw new GitHubError("GitHub API " + method + " " + path + " failed with " + res.status + ": " + msg + extra + "." + hint, res.status, data);
