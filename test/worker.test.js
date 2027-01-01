@@ -164,7 +164,7 @@ test("worker returns 202 with empty body for notifications", async () => {
   assert.equal(await res.text(), "");
 });
 
-test("worker returns all 103 tools from tools/list", async () => {
+test("worker returns all 107 tools from tools/list", async () => {
   const res = await worker.fetch(
     makeRequest("/mcp", {
       body: { jsonrpc: "2.0", id: 3, method: "tools/list" },
@@ -173,7 +173,7 @@ test("worker returns all 103 tools from tools/list", async () => {
   );
   assert.equal(res.status, 200);
   const body = await res.json();
-  assert.equal(body.result.tools.length, 103);
+  assert.equal(body.result.tools.length, 107);
 });
 
 test("worker executes tool calls against mock GitHub API and enforces write restrictions", async () => {
@@ -316,4 +316,28 @@ test("remote Worker deletes a reviewed file by exact HEAD and blob without readi
   assert.equal(mock.filesOn("Anton4ikk", name, "main")[path], "private placeholder");
   assert.doesNotMatch(JSON.stringify(body), /private placeholder/);
   assert.ok(mock.state.requests.slice(n).every(q => !q.path.includes("/contents/") && !q.path.includes("/git/blobs/")));
+});
+
+test("remote Worker manages Actions variables across separate authenticated calls", async () => {
+  const repo = "worker-test-repo", name = "REGION";
+  const call = async (tool, args, token = ACCESS_TOKEN) => {
+    const response = await worker.fetch(makeRequest("/mcp", {
+      token, body: { jsonrpc: "2.0", id: 25, method: "tools/call", params: { name: tool, arguments: args } },
+    }), baseEnv());
+    if (response.status !== 200) return { status: response.status };
+    const { result } = await response.json();
+    return { error: result.isError === true, value: result.isError ? result.content[0].text : JSON.parse(result.content[0].text) };
+  };
+  const args = { repo, name, value: "eu", confirm: true };
+  const before = mock.state.requests.length;
+  assert.equal((await call("create_repository_variable", args, "wrong-token")).status, 401);
+  assert.equal(mock.state.requests.length, before);
+  const created = await call("create_repository_variable", args);
+  assert.equal(created.error, false, created.value);
+  const read = await call("get_repository_variable", { repo, name });
+  assert.equal(read.value.snapshot, created.value.snapshot);
+  assert.equal(Object.hasOwn(read.value, "value"), false);
+  const updated = await call("update_repository_variable", { repo, name, value: "us", expected_snapshot: read.value.snapshot, confirm: true });
+  assert.equal(updated.error, false, updated.value);
+  assert.equal((await call("get_repository_variable", { repo, name, include_value: true })).value.value, "us");
 });

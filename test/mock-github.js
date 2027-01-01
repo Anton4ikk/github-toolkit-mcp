@@ -18,6 +18,8 @@ export function createMockGitHub({ token = "test-token", login = "Anton4ikk" } =
     denyRerun: false,
     denyInstallationRepoWrite: false,
     denyAdministration: false,
+    denyVariableWrite: false,
+    variableReadbackMismatch: false,
   };
   let counter = 0;
   const newSha = () => sha1(Buffer.from("obj" + ++counter + Math.random()));
@@ -30,7 +32,7 @@ export function createMockGitHub({ token = "test-token", login = "Anton4ikk" } =
       owner, name, private: isPrivate, description: null, default_branch: defaultBranch,
       blobs: new Map(), trees: new Map(), commits: new Map(), refs: new Map(), pulls: new Map(), issues: new Map(),
       rulesets: new Map(), protections: new Map(), collaborators: new Map(), invitations: new Map(),
-      checkSuites: new Map(), workflows: new Map(), runs: new Map(), nextNumber: 1,
+      checkSuites: new Map(), workflows: new Map(), runs: new Map(), variables: new Map(), nextNumber: 1,
     };
     const names = branches === undefined ? (Object.keys(files).length ? [defaultBranch] : []) : branches;
     if (names.length) {
@@ -455,6 +457,38 @@ export function createMockGitHub({ token = "test-token", login = "Anton4ikk" } =
         if (appId) suites = suites.filter((s) => String(s.app?.id) === appId);
         if (checkName) suites = suites.filter((s) => s.check_name === checkName);
         return send(res, 200, { total_count: suites.length, check_suites: suites });
+      }
+
+      if (rest[0] === "actions" && rest[1] === "variables") {
+        const name = rest[2]?.toUpperCase();
+        if (rest.length === 2 && req.method === "GET") {
+          const perPage = Number(url.searchParams.get("per_page") || 30);
+          const page = Number(url.searchParams.get("page") || 1);
+          const variables = [...repo.variables.values()];
+          return send(res, 200, { total_count: variables.length, variables: variables.slice((page-1)*perPage, page*perPage) });
+        }
+        if (req.method !== "GET" && state.denyVariableWrite) {
+          // Simulate an error body that might reflect an input value.
+          return send(res, 403, { message: "rejected: " + body?.value });
+        }
+        if (rest.length === 2 && req.method === "POST") {
+          const key = body.name.toUpperCase();
+          if (repo.variables.has(key)) return send(res, 409, { message: "Variable exists" });
+          const at = new Date(++counter * 1000).toISOString();
+          repo.variables.set(key, { name: key, value: body.value, created_at: at, updated_at: at });
+          return send(res, 201);
+        }
+        if (rest.length === 3 && req.method === "GET") {
+          const row = repo.variables.get(name);
+          return row ? send(res, 200, row) : send(res, 404, { message: "Not Found" });
+        }
+        if (rest.length === 3 && req.method === "PATCH") {
+          const row = repo.variables.get(name);
+          if (!row) return send(res, 404, { message: "Not Found" });
+          row.value = state.variableReadbackMismatch ? "different value" : body.value;
+          row.updated_at = new Date(++counter * 1000).toISOString();
+          return send(res, 204);
+        }
       }
 
       if (rest[0] === "actions" && rest[1] === "runs" && rest.length === 3 && req.method === "GET") {

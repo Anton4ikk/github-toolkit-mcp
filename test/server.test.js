@@ -96,7 +96,7 @@ test("ping", async () => {
 test("tools/list exposes the full toolkit without repository deletion or force push", async () => {
   const res = await request("tools/list");
   const names = res.result.tools.map((t) => t.name);
-  assert.equal(names.length, 103);
+  assert.equal(names.length, 107);
   for (const expected of [
     "get_me",
     "get_ci_failure_summary",
@@ -123,6 +123,10 @@ test("tools/list exposes the full toolkit without repository deletion or force p
     "disable_workflow",
     "enable_workflow",
     "rerun_failed_jobs",
+    "list_repository_variables",
+    "get_repository_variable",
+    "create_repository_variable",
+    "update_repository_variable",
     "list_user_installations",
     "list_installation_repositories",
     "add_repository_to_installation",
@@ -991,4 +995,93 @@ test("admin exemption is limited to isolated merge/review rules with a matching 
   const review = await make("Code owner review", [{ type: "pull_request", parameters: { require_code_owner_review: true } }]);
   assert.equal((await update(review, { bypass_actors: exempt })).isError, false);
   assert.equal((await update(review, { rules: [{ type: "pull_request", parameters: { require_code_owner_review: false } }] })).isError, true);
+});
+
+test("repository Actions variables: create/read/update with explicit approval and fresh snapshot", async () => {
+  const repo = "antonbazhenov", name = "test_var", sensitiveLooking = "sample config \nvalue 🐈";
+  const created = await call("create_repository_variable", { repo, name, value: sensitiveLooking, confirm: true });
+  assert.equal(created.isError, false, created.text);
+  assert.equal(created.value.name, "TEST_VAR");
+  assert.equal(created.value.operation, "created");
+  assert.ok(!created.text.includes(sensitiveLooking));
+  assert.equal(Object.hasOwn(created.value, "value"), false);
+  assert.match(created.value.snapshot, /^[a-f0-9]{64}$/);
+
+  const read = await call("get_repository_variable", { repo, name });
+  assert.equal(read.value.snapshot, created.value.snapshot);
+  assert.equal(Object.hasOwn(read.value, "value"), false);
+  assert.equal((await call("get_repository_variable", { repo, name, include_value: true })).value.value, sensitiveLooking);
+
+  const list = await call("list_repository_variables", { repo, page: 1, per_page: 1 });
+  assert.equal(list.value.total_count, 1);
+  assert.equal(list.value.variables[0].name, "TEST_VAR");
+  assert.equal(Object.hasOwn(list.value.variables[0], "value"), false);
+
+  const duplicate = await call("create_repository_variable", { repo, name: "TEST_VAR", value: "different", confirm: true });
+  assert.equal(duplicate.isError, true);
+  assert.match(duplicate.text, /already exists/);
+  const updated = await call("update_repository_variable", {
+    repo, name, value: "updated text", expected_snapshot: read.value.snapshot, confirm: true,
+  });
+  assert.equal(updated.isError, false, updated.text);
+  assert.equal(updated.value.operation, "updated");
+  assert.notEqual(updated.value.snapshot, read.value.snapshot);
+  assert.equal(Object.hasOwn(updated.value, "value"), false);
+  assert.equal((await call("get_repository_variable", { repo, name, include_value: true })).value.value, "updated text");
+  const noOp = await call("update_repository_variable", {
+    repo, name, value: "updated text", expected_snapshot: updated.value.snapshot, confirm: true,
+  });
+  assert.equal(noOp.value.operation, "unchanged");
+  assert.equal(noOp.value.snapshot, updated.value.snapshot);
+  const stale = await call("update_repository_variable", {
+    repo, name, value: "stale", expected_snapshot: read.value.snapshot, confirm: true,
+  });
+  assert.equal(stale.isError, true);
+  assert.match(stale.text, /snapshot missing|changed/);
+  assert.equal((await call("get_repository_variable", { repo, name, include_value: true })).value.value, "updated text");
+});
+
+test("repository Actions variable writes refuse unsafe requests before mutation", async () => {
+  const repo = "antonbazhenov", before = mock.state.requests.filter(r => r.method === "POST" && r.path.endsWith("/actions/variables")).length;
+  for (const extra of [
+    { confirm: false }, { name: "bad/name" }, { name: "GITHUB_TOKEN" }, { name: "9NAME" },
+    { name: "A".repeat(101) }, { value: "🐈".repeat(12289) }, { value: "bad\0value" }, { value: "\uD800" },
+    { owner: "someone-else", repo: "theirs" }, { environment: "production" },
+  ]) {
+    const rejected = await call("create_repository_variable", { repo, name: "SAFE_NAME", value: "valid", confirm: true, ...extra });
+    assert.equal(rejected.isError, true, JSON.stringify(extra));
+  }
+  assert.equal(mock.state.requests.filter(r => r.method === "POST" && r.path.endsWith("/actions/variables")).length, before);
+  const missing = await call("update_repository_variable", {
+    repo, name: "MISSING_VAR", value: "", expected_snapshot: "0".repeat(64), confirm: true,
+  });
+  assert.equal(missing.isError, true);
+  const noSnapshot = await call("update_repository_variable", { repo, name: "TEST_VAR", value: "", confirm: true });
+  assert.equal(noSnapshot.isError, true);
+});
+
+test("repository Actions variable write permission error hides values and explains Variables scope", async () => {
+  mock.state.denyVariableWrite = true;
+  try {
+    const value = "synthetic_nonsecret_input_echo";
+    const result = await call("create_repository_variable", { repo: "antonbazhenov", name: "PERMISSION_TEST", value, confirm: true });
+    assert.equal(result.isError, true);
+    assert.match(result.text, /Variables \(Read and write\)/);
+    assert.ok(!result.text.includes(value));
+  } finally { mock.state.denyVariableWrite = false; }
+});
+
+test("repository Actions variable write readback mismatch does not report success", async () => {
+  const repo = "antonbazhenov", name = "TEST_VAR";
+  const current = await call("get_repository_variable", { repo, name });
+  mock.state.variableReadbackMismatch = true;
+  try {
+    const result = await call("update_repository_variable", {
+      repo, name, value: "expected text", expected_snapshot: current.value.snapshot, confirm: true,
+    });
+    assert.equal(result.isError, true);
+    assert.match(result.text, /readback value differs/);
+    assert.ok(!result.text.includes("expected text"));
+    assert.ok(!result.text.includes("different value"));
+  } finally { mock.state.variableReadbackMismatch = false; }
 });
